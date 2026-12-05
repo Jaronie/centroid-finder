@@ -34,9 +34,18 @@ public final class MultiTargetPipeline {
      * @param p1Seed           P1's seed click, in FULL-FRAME coordinates
      * @param p2Seed           P2's seed click, in FULL-FRAME coordinates
      * @param minComponentSize smallest blob counted as a hand
+     * @param scaleX           how much the decoded frame was shrunk horizontally
+     * @param scaleY           how much the decoded frame was shrunk vertically
      */
     public record Setup(int cropX, int cropY, int cropWidth, int cropHeight,
-                        Coordinate p1Seed, Coordinate p2Seed, int minComponentSize) {
+                        Coordinate p1Seed, Coordinate p2Seed, int minComponentSize,
+                        double scaleX, double scaleY) {
+
+        /** Full-size frames: decoded coordinates are source coordinates. */
+        public Setup(int cropX, int cropY, int cropWidth, int cropHeight,
+                     Coordinate p1Seed, Coordinate p2Seed, int minComponentSize) {
+            this(cropX, cropY, cropWidth, cropHeight, p1Seed, p2Seed, minComponentSize, 1.0, 1.0);
+        }
 
         public Setup {
             if (p1Seed == null || p2Seed == null) {
@@ -48,6 +57,14 @@ public final class MultiTargetPipeline {
             if (minComponentSize < 1) {
                 throw new IllegalArgumentException("Minimum component size must be positive: " + minComponentSize);
             }
+            if (!(scaleX > 0) || !(scaleY > 0) || scaleX > 1 || scaleY > 1) {
+                throw new IllegalArgumentException("Scale must be in (0,1]: " + scaleX + " x " + scaleY);
+            }
+        }
+
+        /** Whether the decoded frames are smaller than the source. */
+        public boolean isScaled() {
+            return scaleX != 1.0 || scaleY != 1.0;
         }
     }
 
@@ -201,6 +218,29 @@ public final class MultiTargetPipeline {
     }
 
     private void writeRow(FrameTips tips) throws IOException {
-        csv.write(tips, referee.judge(tips));
+        FrameTips reported = setup.isScaled() ? toSourceCoordinates(tips) : tips;
+        csv.write(reported, referee.judge(reported));
+    }
+
+    /**
+     * Maps tips from decoded pixels back to source pixels.
+     *
+     * <p>Tracking runs in decoded pixels -- that is where the mask is -- but
+     * everything the outside world sees is in source coordinates, like the
+     * seeds and the crop. Without this a run at --scale=0.5 would report
+     * positions at half their true value, and a CSV would stop being
+     * comparable with one from a full-size run.
+     */
+    private FrameTips toSourceCoordinates(FrameTips tips) {
+        return new FrameTips(tips.seconds(), toSource(tips.p1()), toSource(tips.p2()));
+    }
+
+    private TipResult toSource(TipResult tip) {
+        if (tip.isMissing()) {
+            return tip;
+        }
+        return new TipResult(tip.player(), new Coordinate(
+                (int) Math.round(tip.point().x() / setup.scaleX()),
+                (int) Math.round(tip.point().y() / setup.scaleY())), tip.source());
     }
 }

@@ -13,7 +13,7 @@
     <!-- Default for `mvn exec:java`; override with -Dexec.mainClass=... -->
     <exec.mainClass>io.github.jaronie.centroidFinder.TestingJavaCV</exec.mainClass>
     <!-- Main-Class written into the executable jar's manifest. -->
-    <jar.mainClass>io.github.jaronie.centroidFinder.VideoSummaryApp</jar.mainClass>
+    <jar.mainClass>io.github.jaronie.centroidFinder.Main</jar.mainClass>
   </properties>
 
   <dependencies>
