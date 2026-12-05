@@ -236,9 +236,14 @@ Nothing can be tuned, and nothing can be built against, until this exists.
       that proves nothing is quietly leaning on color
 
 **Seadrah:** freeze the contracts in section 3 and hand them over.
-- [ ] CSV columns, CLI flags, HTTP parameters written down and agreed
-- [ ] a hand-written sample CSV in the 3.1 format, so Jaron has something to
-      render on day one
+- [x] CSV columns, CLI flags, HTTP parameters written down and agreed —
+      section 3 of this file is the frozen version
+- [x] a hand-written sample CSV in the 3.1 format, so Jaron has something to
+      render on day one — `processor/src/test/resources/thumbwar/sample-tracks.csv`,
+      299 rows covering a broken pin, a held pin, `PREDICTED` and `MISSING`
+      frames, and a `P2_WINS` verdict. Its README lists the parameter values the
+      authored `state` column assumes; the referee has to agree with them or the
+      fixture stops being a usable test input
 
 **Exit:** footage recorded, contracts agreed, sample CSV handed over.
 

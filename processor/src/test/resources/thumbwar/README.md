@@ -1,0 +1,56 @@
+# `sample-tracks.csv` — the wave 0 sample CSV
+
+A hand-authored track file in the frozen format from `guide.md` section 3.1.
+**Nothing here was produced by a tracker.** Every position is written by hand to
+tell one specific story, so the UI and the referee can be built and rendered
+before the processor emits a real CSV. Treat it as a drawing of plausible
+output, not as ground truth about any clip.
+
+Regenerate with `python3 sample-tracks.py` (fixed seed, byte-identical output).
+Edit the script, not the CSV, so the file stays internally consistent.
+
+## Shape
+
+299 rows, one per frame, 29.97 fps, `0.000` to `9.943` seconds. Timestamps are
+`%.3f` in `Locale.ROOT`, matching what `CentroidCsvWriter` already writes.
+Coordinates are **full-frame**, sized to `data/videos/thumb-war.mp4` (568x320):
+a side view with P1's arm entering from the left and P2's from the right, both
+thumbs up around y=100 and the clasp centered near x=300.
+
+Header, then `seconds,p1x,p1y,p1src,p2x,p2y,p2src,state`.
+
+## The story it tells
+
+| Time | What happens | What it exercises |
+|---|---|---|
+| 0.000–1.40 | Level, thumbs apart | `NEUTRAL`, both `SPLIT` |
+| 1.40–2.60 | P1 rises, P2 driven down | `P1_LEADING`, a lead opening past `leadMargin` |
+| 2.40 | Hands close, one blob | `SPLIT` to `MERGED` transition |
+| 2.60–3.10 | P1 pins, holds 0.50s | `P1_PINNING` **broken short of `pinHold`** |
+| 3.10–4.40 | P2 escapes, scramble | pin release, near-tie jitter that must *not* flip the leader |
+| 4.40–5.20 | P2 takes the lead and merges | `P2_LEADING` |
+| 5.20–8.21 | P2 pins, holds 3.003s | `P2_PINNING` sustained past `pinHold` |
+| 6.01–6.11 | 4 frames of mask breakdown | `PREDICTED`, mid-pin |
+| 6.91–6.94 | 2 frames, pinned tip covered | `MISSING` with `-1,-1`, inside `missingTolerance` — the state must not reset |
+| 8.21–end | Verdict | `P2_WINS`, held to the last row |
+
+The two interesting rows for a renderer are the `PREDICTED` stretch and the
+`MISSING` pair: a plot that draws them the same as `MERGED` is hiding exactly
+the information the `src` columns exist to carry.
+
+## Parameters it assumes
+
+These are the values the authored states are consistent with. They are **not**
+the tuned values — section 5 of `guide.md` gets those in wave 4 from real
+footage. If you change them in the referee, this fixture's `state` column stops
+agreeing with it.
+
+| Parameter | Value here |
+|---|---|
+| `pinLine` | y = 150 |
+| `pinHold` | 3.0 s |
+| `pinDistance` | 40 px |
+| `leadMargin` | 12 px |
+| `missingTolerance` | > 0.07 s (the gap at 6.91 must be tolerated) |
+
+y grows downward: the winning thumb has the **smaller** y.
