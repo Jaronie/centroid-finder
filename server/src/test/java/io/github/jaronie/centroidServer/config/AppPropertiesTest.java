@@ -1,6 +1,7 @@
 package io.github.jaronie.centroidServer.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 
@@ -37,16 +38,15 @@ class AppPropertiesTest {
         assertThat(p.jarFile().isAbsolute()).isTrue();
     }
 
-    @Test
-    @DisplayName("jarFile resolves the ../ that Spring's Path converter refuses")
-    void jarFileNormalizesParentSegments() {
-        // This is why jarPath is bound as a String rather than a Path: Spring's
-        // converter rejects a value starting with "../". Path.of has no such
-        // opinion, and normalize() collapses the segment away.
-        assertThat(p().jarFile().toString())
-                .endsWith("processor/target/centroidFinder.jar")
-                .doesNotContain("..");
-    }
+@Test
+@DisplayName("jarFile resolves the ../ that Spring's Path converter refuses")
+void jarFileNormalizesParentSegments() {
+    // This is why jarPath is bound as a String rather than a Path: Spring's
+    // converter rejects a value starting with "../". Path.of has no such
+    // opinion, and normalize() collapses the segment away.
+    assertTrue(p().jarFile().endsWith(Path.of("processor", "target", "centroidFinder.jar")));
+    assertThat(p().jarFile().toString()).doesNotContain("..");
+}
 
     @Test
     @DisplayName("resultFile appends .csv, matching what the processor is told to write")
