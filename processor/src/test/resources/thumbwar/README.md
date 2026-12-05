@@ -14,8 +14,15 @@ Edit the script, not the CSV, so the file stays internally consistent.
 299 rows, one per frame, 29.97 fps, `0.000` to `9.943` seconds. Timestamps are
 `%.3f` in `Locale.ROOT`, matching what `CentroidCsvWriter` already writes.
 Coordinates are **full-frame**, sized to `data/videos/thumb-war.mp4` (568x320):
-a side view with P1's arm entering from the left and P2's from the right, both
-thumbs up around y=100 and the clasp centered near x=300.
+a side view with P1's arm entering from the left and P2's from the right, the
+clasp centered near x=310, raised thumbs around y=90, and clasped thumbs in a
+pin around y=128 (pinner) and y=152 (pinned). Those bands were measured off the
+real pin late in that clip, not off its opening: the first ~24 seconds are the
+two of them getting set and demonstrating, with no contest in it.
+
+**The timeline here is compressed on purpose.** The clip spends most of its
+length doing nothing; this fixture spends ten seconds doing everything, so there
+is something to render on every row.
 
 Header, then `seconds,p1x,p1y,p1src,p2x,p2y,p2src,state`.
 
@@ -47,7 +54,7 @@ agreeing with it.
 
 | Parameter | Value here |
 |---|---|
-| `pinLine` | y = 150 |
+| `pinLine` | y = 145 |
 | `pinHold` | 3.0 s |
 | `pinDistance` | 40 px |
 | `leadMargin` | 12 px |
