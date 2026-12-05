@@ -30,13 +30,14 @@ Header, then `seconds,p1x,p1y,p1src,p2x,p2y,p2src,state`.
 
 | Time | What happens | What it exercises |
 |---|---|---|
-| 0.000–1.40 | Level, thumbs apart | `NEUTRAL`, both `SPLIT` |
-| 1.40–2.60 | P1 rises, P2 driven down | `P1_LEADING`, a lead opening past `leadMargin` |
+| 0.000–1.60 | Level, thumbs apart | `NEUTRAL`, both `SPLIT` |
+| 1.64–2.57 | P1 rises, P2 driven down | `P1_LEADING`, a lead opening past `leadMargin` |
 | 2.40 | Hands close, one blob | `SPLIT` to `MERGED` transition |
-| 2.60–3.10 | P1 pins, holds 0.50s | `P1_PINNING` **broken short of `pinHold`** |
-| 3.10–4.40 | P2 escapes, scramble | pin release, near-tie jitter that must *not* flip the leader |
-| 4.40–5.20 | P2 takes the lead and merges | `P2_LEADING` |
-| 5.20–8.21 | P2 pins, holds 3.003s | `P2_PINNING` sustained past `pinHold` |
+| 2.60–3.07 | P1 pins, holds 0.50s | `P1_PINNING` **broken short of `pinHold`** |
+| 3.10–3.47 | P2 climbs out, P1 still ahead | pin release that is not yet a tie |
+| 3.50–4.37 | Scramble | near-tie jitter that must *not* flip the leader |
+| 4.40–5.17 | P2 takes the lead, hands merge | `P2_LEADING` |
+| 5.21–8.18 | P2 pins, holds 3.003s | `P2_PINNING` sustained past `pinHold` |
 | 6.01–6.11 | 4 frames of mask breakdown | `PREDICTED`, mid-pin |
 | 6.91–6.94 | 2 frames, pinned tip covered | `MISSING` with `-1,-1`, inside `missingTolerance` — the state must not reset |
 | 8.21–end | Verdict | `P2_WINS`, held to the last row |
@@ -57,7 +58,14 @@ agreeing with it.
 | `pinLine` | y = 145 |
 | `pinHold` | 3.0 s |
 | `pinDistance` | 40 px |
-| `leadMargin` | 12 px |
+| `leadMargin` | 12 px, released at 6 px |
 | `missingTolerance` | > 0.07 s (the gap at 6.91 must be tolerated) |
+
+`leadMargin` is applied with hysteresis: a lead has to open by 12 px to be
+declared, and then holds until the gap collapses below 6 px. Without that second
+threshold a near-tie flickers between `NEUTRAL` and `*_LEADING` frame by frame,
+which is why the `LEADING` labels in this file are derived from the gap rather
+than asserted by hand — the positions are authored, the lead states follow from
+them.
 
 y grows downward: the winning thumb has the **smaller** y.
