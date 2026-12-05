@@ -97,7 +97,7 @@ final class MaskFixtures {
     }
 
     /** The two arms and fists every scene shares. */
-    private static void arms(int[][] cells, int p1FistRight, int p2FistLeft) {
+    static void arms(int[][] cells, int p1FistRight, int p2FistLeft) {
         rect(cells, 0, ARM_TOP, p1FistRight, ARM_BOTTOM);          // P1 arm, off the left edge
         rect(cells, p2FistLeft, ARM_TOP, WIDTH - 1, ARM_BOTTOM);   // P2 arm, off the right edge
         rect(cells, p1FistRight - 26, 58, p1FistRight, ARM_BOTTOM); // P1 fist
@@ -158,6 +158,55 @@ final class MaskFixtures {
         stroke(cells, 88, 58, 80, 24, 5);   // P2 thumb upright over the top
         return new Scene(cells, new Coordinate(10, 80), new Coordinate(150, 80),
                 new Coordinate(104, 50), new Coordinate(80, 24));
+    }
+
+    /**
+     * One frame of a crossing: both thumbs at the given angles, measured in
+     * degrees from the +x axis with up positive. Sweeping a1 down while a2
+     * sweeps up walks the thumbs through each other, which is the sequence the
+     * tracker's labelling has to survive.
+     */
+    static Scene crossing(double a1Degrees, double a2Degrees) {
+        int[][] cells = canvas();
+        arms(cells, 84, 76);
+        int p1BaseX = 74;
+        int p2BaseX = 86;
+        int length = 38;
+        Coordinate tip1 = endOf(p1BaseX, a1Degrees, length);
+        Coordinate tip2 = endOf(p2BaseX, a2Degrees, length);
+        stroke(cells, p1BaseX, 58, tip1.x(), tip1.y(), 5);
+        stroke(cells, p2BaseX, 58, tip2.x(), tip2.y(), 5);
+        return new Scene(cells, new Coordinate(10, 80), new Coordinate(150, 80), tip1, tip2);
+    }
+
+    private static Coordinate endOf(int baseX, double degrees, int length) {
+        return new Coordinate(
+                (int) Math.round(baseX + length * Math.cos(Math.toRadians(degrees))),
+                (int) Math.round(58 - length * Math.sin(Math.toRadians(degrees))));
+    }
+
+    /**
+     * A scene painted as a frame: foreground in {@link #SKIN}, background in
+     * black, so a DistanceImageBinarizer aimed at SKIN reproduces the mask
+     * exactly. Lets the pipeline be tested without a video file.
+     */
+    static java.awt.image.BufferedImage asFrame(int[][] cells) {
+        java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(
+                cells[0].length, cells.length, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < cells.length; y++) {
+            for (int x = 0; x < cells[0].length; x++) {
+                image.setRGB(x, y, cells[y][x] == 1 ? SKIN : 0x000000);
+            }
+        }
+        return image;
+    }
+
+    /** The colour {@link #asFrame} paints foreground with. */
+    static final int SKIN = 0xC08050;
+
+    /** A binarizer that recovers a mask painted by {@link #asFrame}. */
+    static ImageBinarizer binarizer() {
+        return new DistanceImageBinarizer(new EuclideanColorDistance(), SKIN, 60);
     }
 
     /** A single rectangle of foreground, for the geometry-only tests. */
