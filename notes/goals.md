@@ -27,7 +27,7 @@ The current pipeline finds pixels near **one** target color and reports the **la
 
 **Define "winning" now**, because it drives everything later:
 - **Actively winning (momentary):** the thumb that's higher, i.e. has the smaller y, beyond a small margin.
-- **Pin:** both tips are below a "pin line" and close together. The thumb on top (smaller y) is pinning.
+- **Pin:** both tips are below a "pin line" and close together. The thumb on top (smaller y) is pinning. Note that "both below" puts the line **above the pinning thumb**, not between the two thumbs — the pinner is on top of the pinned one, so a line drawn in the gap between them is never satisfied and no pin can ever be declared. See section 5 of `guide.md`; this was implemented wrong once already.
 - **Win:** a pin held for N seconds (the classic "1, 2, 3, 4, I declare a thumb war" count, e.g. 3 s).
 
 ## Step 1 (Easy): Track 2 centroids separately
@@ -82,7 +82,7 @@ PINNING ──(pin broken: separated or rose above line)──> back to LEADING/
 any     ──(a thumb missing for > tolerance)──> keep last state; don't advance timers
 ```
 
-Parameters to make configurable: `pinLineY` (absolute, or a fraction of the crop height, e.g. bottom 30%), `pinDistance`, `holdSeconds`, `leadMargin`, `missingTolerance`. Use frame **timestamps**, not frame counts, for the hold timer, so it works at any FPS or `--scale`.
+Parameters to make configurable: `pinLineY` (absolute, or a fraction of the crop height — the code falls back to the bottom third of the crop, but that is a guess and usually wants overriding per clip), `pinDistance`, `holdSeconds`, `leadMargin` (**two** numbers: one to open a lead, a smaller one to release it, or near-ties flicker every frame), `missingTolerance`. Use frame **timestamps**, not frame counts, for the hold timer, so it works at any FPS or `--scale`.
 
 **2d. Output the verdict:**
 - Add a `state` column to the CSV so the leader can be graphed over time (this also covers the ideas.md "who is topping at set intervals" idea).
