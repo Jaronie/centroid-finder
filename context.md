@@ -15,6 +15,13 @@ exposes it over HTTP.
 wins. See `notes/goals.md` for the goal list and `guide.md` for the agreed plan and
 task split.
 
+**Status:** the processor half is built and green end to end — mask → geodesic
+tips → tracker → referee → CSV, driven by the `ThumbWarApp` CLI and reachable
+through `JobRunner`. Waves 1–3 of `guide.md` are done on the imaging side. The
+two things outstanding are **footage** (nothing is tuned, and wave 4 is pure
+measurement) and **the UI path** (the processor is reachable only from the
+command line). `guide.md`'s "Where it stands" table is the live version.
+
 Two people work on this. **Seadrah owns `processor/`** (plus `JobRunner`, which
 builds the CLI command). **Jaron owns the server endpoints, the UI, and
 `ThumbWarReferee`** — the referee is a Java file in `processor/` but is pure
@@ -126,13 +133,53 @@ operates on the `int[][]` mask directly, not on `Group`.
 | `CentroidCsvWriter` | `seconds,x,y`; `NO_CENTROID = -1`; `writeMissing(seconds)` |
 | `VideoSummaryApp` | CLI for video |
 | `ImageSummaryApp` | CLI for a single image |
+| `Main` | jar entry point; dispatches to `ThumbWarApp` or `VideoSummaryApp` |
 
-### Existing CLI
+### The two-thumb path
+
+Built in parallel with the single-target classes above, never replacing them.
+Waves 1–3 of `guide.md` are complete; see section 4 there for status.
+
+| Class | Role |
+|---|---|
+| `BinaryMask` | immutable `int[][]` + crop offset; `isForeground`, `isOnBorder`, `toFullFrame` |
+| `GeodesicField` | multi-source BFS **through** the mask, 4-connected. `UNREACHABLE = -1`, `farthestWhere`, `tipRegion`, `centroidOf` |
+| `Anchor` / `AnchorLocator` | border-contact regions, attributed to P1/P2 by the seed clicks. Scores both pairings jointly; snaps near-miss clicks |
+| `ThumbTip` / `ThumbTipFinder` | per anchor, the centroid of pixels within `tipRadius` of the geodesic maximum. **Pixel ownership is per-pixel:** a pixel belongs to whichever anchor reaches it in fewer steps |
+| `TrackedTarget` | per-thumb state: last tip, velocity, and remembered momentum |
+| `TipTracker` | velocity prediction, 2×2 pairing assignment, jump rejection, and the `SPLIT`/`MERGED`/`PREDICTED`/`MISSING` bookkeeping. **This is where P1/P2 identity is decided** |
+| `TipSource` / `GameState` / `TipResult` / `FrameTips` | the CSV's value types. `TipResult` validates that `-1,-1` ⇔ `MISSING` |
+| `GameReferee` | one method, `GameState judge(FrameTips)`. The seam to Jaron's half; `GameReferee.NEUTRAL` is the no-op |
+| `ThumbWarReferee` | Jaron's referee: lead hysteresis, pin timing, win. Pure logic, stateful across frames |
+| `TopNComponentSelector` | top N groups above a minimum size |
+| `MultiCentroidCsvWriter` | the 3.1 format. **Converts tips to source coordinates before the referee sees them** |
+| `MultiTargetPipeline` | per frame: validate → mask → anchors → tips → track → judge → write |
+| `ThumbWarOptions` / `FrameRange` / `TipJson` | CLI parsing, the `--start`/`--end` filter, preview JSON |
+| `ThumbWarApp` | the two-thumb CLI, full-clip and single-frame preview modes |
+
+### CLIs
 
 ```
+# single target (unchanged, still used by the server's existing path)
 java -jar centroidFinder.jar <video> <hexRRGGBB> <threshold> [out.csv] \
     [--inset=N | --crop=X,Y,W,H] [--scale=F]
+
+# two thumbs (guide.md 3.2)
+java -jar centroidFinder.jar <video> <hexRRGGBB> <threshold> [out.csv] \
+    [--inset=N | --crop=X,Y,W,H] [--scale=F] \
+    --seed=P1:X,Y --seed=P2:X,Y [--start=S] [--end=E] \
+    [--min-size=N] [--tip-radius=PX] \
+    [--pin-line=Y] [--pin-hold=SEC] [--lead-margin=PX] [--pin-distance=PX] \
+    [--color-cue=auto|off] [--preview-frame=N]
 ```
+
+`Main` is the jar's entry point (`<jar.mainClass>` in `processor/pom.xml`) and
+routes on the arguments: any `--seed=` or `--preview-frame=` means thumb-war
+mode, otherwise `VideoSummaryApp`. The positional form is byte-for-byte
+unchanged, which is what keeps the existing server path working.
+
+Seeds, `--pin-line` and the distances are in **source** pixels, like `--crop`,
+so they survive a change to `--scale`.
 
 Hex is bare `RRGGBB`, no `#` — it goes through `Integer.parseInt(hex, 16)`.
 
@@ -151,10 +198,15 @@ machine).
 ```
 GET  /api/videos                      list of videos in app.videos-dir
 GET  /thumbnail/{filename}            first frame as JPEG, cached, via ffmpeg
+GET  /sample/{filename}?x=X&y=Y       the RRGGBB at that pixel of the first frame
 POST /process/{filename}?targetColor=RRGGBB&threshold=N   -> 202 + jobId
 GET  /process/{jobId}/status          job status; 404 for an unknown id
 GET  /videos/**, /results/**          static
 ```
+
+Still to be built, both Jaron's (`guide.md` wave 3): `GET /preview/{filename}`,
+which shells out to the jar's `--preview-frame` mode, and the thumb-war
+parameters on `POST /process`.
 
 Config is `AppProperties` (`@ConfigurationProperties(prefix="app")`):
 `videos-dir`, `jar-path`, `results-dir`, `thumbnail-cache-dir`, `logs-dir`,
@@ -164,6 +216,14 @@ Config is `AppProperties` (`@ConfigurationProperties(prefix="app")`):
 `JobRunner` builds `java -jar <jar> <video> <color> <threshold> <out>` and runs
 it with `ProcessBuilder`, redirecting both streams to a per-job log. **It is the
 seam between the two modules: a new CLI flag means a change here.**
+
+It has two `run(...)` overloads. The original four-argument one is the
+single-target path. The five-argument one takes a `JobRunner.ThumbWarParams`
+record and appends the thumb-war flags via `addThumbWarFlags`, emitting the two
+required seeds first and then only the optional flags that are non-null —
+`ThumbWarParams.none()` makes it behave like the old path.
+`JobRunnerCommandTest` asserts the built command without launching anything,
+and is deliberately untagged so it runs in the unit pass.
 
 Two invariants worth preserving:
 
@@ -236,13 +296,41 @@ counterproductive — ~26 ms per seek, and the sample video has 62 keyframes in
 **Timers use frame timestamps, never frame counts.** That keeps behavior
 identical at any FPS and any `--scale`.
 
+**`pinLine` goes ABOVE the pinning thumb, not between the two thumbs.** The pin
+test is that *both* tips are below the line, and the pinner rests on top of the
+pinned one, so a line drawn in the gap between them is never satisfied and **no
+pin is ever declared** — the run comes out all `NEUTRAL`/`*_LEADING`, with no
+winner and no error anywhere. This produced 158 disagreeing rows between
+`sample-tracks.csv` and `ThumbWarReferee` with the code on both sides correct.
+When a run reports no pin, check `pinLine` against the *pinner's* tip y before
+suspecting the tracker or the referee. `pinLine` is a property of the shot and
+wants setting per clip with `--preview-frame`; an omitted `--pin-line` is
+guessed from the crop and says so on stderr. Guarded by
+`SampleTracksRefereeTests.aPinLineBetweenTheTwoTipsMakesAPinImpossible`.
+
+**`leadMargin` needs a second, smaller release threshold.** With one number a
+near-tie flickers between `NEUTRAL` and `*_LEADING` every frame on nothing but
+tip noise. A lead opens at `leadMargin` and holds until the gap falls below
+about half that. 12 px / 6 px in the fixture.
+
+**The referee works in source coordinates.** `MultiTargetPipeline` converts tips
+back to source pixels *before* `referee.judge(...)`, which is what lets
+`pinLine` and `pinDistance` keep their meaning at any `--scale`. Do not add a
+scale conversion on the referee's parameters; `ThumbWarApp.refereeConfig` has
+tests asserting there is none.
+
+**Nothing in `guide.md` section 5 is tuned.** Every parameter default is a
+guess — specifically, the numbers the hand-written fixture was authored against.
+`ThumbWarApp` prints the set it used on stderr. Treat a verdict as provisional
+until wave 4 has measured these against real footage.
+
 ---
 
 ## 6. Testing
 
-The processor suite is at **173 tests**; the server has **66 unit** and **19
-integration**. CI enforces a floor on both counts, so a change that drops the
-count fails even if nothing is red.
+The processor suite is at **327 tests** (2 skipped); the server has **79 unit**
+and **19 integration**. CI enforces a floor on both counts, so a change that
+drops the count fails even if nothing is red.
 
 Conventions:
 
@@ -267,6 +355,15 @@ Conventions:
 - Prefer synthetic `BufferedImage`s built in code over recorded fixtures. Most
   of the suite works that way, and it is why the sub-image and
   grayscale/indexed bugs above were caught before shipping.
+- **`processor/src/test/resources/thumbwar/sample-tracks.csv` is a contract
+  between the two halves**, not an ordinary fixture: it is what Jaron's UI
+  renders against. Its *positions* are authored by hand in `sample-tracks.py`;
+  its `state` column is **derived** from them by a Python state machine written
+  independently of `ThumbWarReferee`, and `SampleTracksRefereeTests` asserts the
+  Java referee reproduces all 299 states. Edit the script, never the CSV. The
+  `j()` jitter calls draw from one shared stream, so reordering them moves every
+  point in the file. Hand-asserted states drifted out of agreement once already,
+  which is why they are no longer hand-asserted.
 - `server/TESTING.md` is the longer version of this section.
 
 ---
@@ -314,6 +411,21 @@ maximum**, not a single extreme pixel.
 Cost is roughly one BFS over the crop per frame, the same order as binarizing
 it.
 
+One correction to the paragraph above, found by measurement: the geodesic field
+reliably finds the two tips, but it does **not** reliably say which tip is
+whose. On a symmetric X crossing the two labels come back exactly swapped, and
+no per-frame method on a silhouette can fix that — which thumb is in front is
+depth information the silhouette does not contain. Three approaches were built
+and measured and rejected (turn penalties, jump rejection, skeletonisation);
+`guide.md` 2.4.1 records each and why.
+
+**Identity is therefore settled in `TipTracker`, from momentum, not per frame.**
+Pixel ownership in `ThumbTipFinder` is decided per pixel by which anchor reaches
+it in fewer steps; the P1/P2 *labels* are then reassigned by the tracker, which
+scores both pairings against each target's predicted position. Do not
+re-litigate this in the per-frame code. The one known weak spot is a long
+motionless dwell, where there is no momentum to carry the identity through.
+
 **The tip algorithm is implemented once, in Java.** The frontend's JS port
 covers only the binarizer and group finder, for live mask preview. Tips for a
 single frame come from the CLI's `--preview-frame=N` mode via
@@ -321,11 +433,26 @@ single frame come from the CLI's `--preview-frame=N` mode via
 JavaScript; keeping two BFS implementations in agreement was considered and
 rejected.
 
-**Known limit, already accepted:** if the pinning thumb physically occludes the
-pinned tip, the method returns the farthest *visible* point of that thumb. That
-is still on the correct side and still below the pinning thumb, so the
-y-ordering — the actual verdict — survives. Report a slightly wrong position
-rather than a wrong winner.
+**Known limit, and it is worse than first assumed.** The original claim was that
+if the pinning thumb occludes the pinned tip, the method returns the farthest
+*visible* point of that thumb, still on the correct side and still below the
+pinner, so the y-ordering — the actual verdict — survives.
+
+**Measured on `thumb-war.mp4`, that is false.** Through the clasped stretch the
+two reported tips collapse onto each other, 3–5 px apart, with the y gap at 0–1
+px for seconds at a time. It is not a slightly wrong position; it is one visible
+tip being reported twice.
+
+It degrades safely, which is the part worth keeping: with no vertical gap there
+is no leader, and with no leader the referee declares no pinner, so a run ends
+`NEUTRAL`/`*_LEADING` rather than naming a wrong winner. The failure mode is a
+refusal to call it.
+
+The consequence is a **footage constraint, not a bug to fix in code**: a clip
+where the pinned thumb leaves the silhouette cannot produce a win verdict at any
+tuning. The camera has to be far enough side-on that the pinned tip stays
+visible. Do not try to solve this in the algorithm — and do not restore the
+optimistic version of this paragraph. `guide.md` 2.6 carries the measurement.
 
 **Do not reach for OpenCV feature tracking, optical flow, or an ML model.** This
 is a class project built on its own primitives; a BFS over an `int[][]` fits the
