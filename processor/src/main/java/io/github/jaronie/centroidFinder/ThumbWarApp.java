@@ -24,10 +24,14 @@ import java.util.Iterator;
  * <p>Coordinates in and out are source pixels, whatever {@code --scale} says,
  * so a crop or a seed does not have to be recomputed when the scale changes.
  *
- * <p>The {@code state} column is the referee's, and the referee
- * ({@code ThumbWarReferee}) is Jaron's and does not exist yet. Until it does,
- * every row is written NEUTRAL and the app says so once on stderr: a state
- * column of NEUTRAL means nobody was refereeing, not that nobody was winning.
+ * <p>The {@code state} column comes from {@link ThumbWarReferee}. Its
+ * parameters come from the flags, and anything not given falls back to
+ * {@link ThumbWarReferee.Config#startingPoint}, which is untuned. The app
+ * prints what it used on stderr, because a verdict is only as good as the
+ * numbers behind it and those numbers are still guesses until wave 4.
+ *
+ * <p>{@code --pin-line} is the one worth setting by hand. The others have
+ * defensible defaults; a pin line is a property of the shot.
  */
 public class ThumbWarApp {
 
@@ -70,8 +74,8 @@ public class ThumbWarApp {
 
     private static void runWholeClip(ThumbWarOptions options, FrameExtractor extractor,
                                      MultiTargetPipeline.Setup setup) throws Exception {
-        System.err.println("No referee is wired in yet, so every row's state is NEUTRAL. "
-                + "ThumbWarReferee fills that column in.");
+        ThumbWarReferee.Config refereeConfig = refereeConfig(options, setup, extractor.scaleY());
+        reportReferee(options, refereeConfig);
 
         try (MultiCentroidCsvWriter csv = new MultiCentroidCsvWriter(Path.of(options.outputCsv()), true)) {
             MultiTargetPipeline pipeline = new MultiTargetPipeline(
@@ -79,7 +83,7 @@ public class ThumbWarApp {
                     new ThumbTipFinder(options.tipRadius()),
                     new TipTracker(trackerConfig(extractor)),
                     new FrameValidator(extractor.width(), extractor.height()),
-                    GameReferee.NEUTRAL, csv);
+                    new ThumbWarReferee(refereeConfig), csv);
 
             MultiTargetPipeline.Summary summary = pipeline.run(
                     new FrameRange(extractor, options.start(), options.end()));
@@ -157,6 +161,64 @@ public class ThumbWarApp {
         double scale = Math.min(extractor.scaleX(), extractor.scaleY());
         return new TipTracker.Config(defaults.maxSpeed() * scale,
                 defaults.missingTolerance(), defaults.velocitySmoothing());
+    }
+
+    /**
+     * The referee's parameters: whatever the flags gave, defaults for the rest.
+     *
+     * <p>No scaling happens here, and that is deliberate.
+     * {@link MultiTargetPipeline} converts the tips back to source coordinates
+     * before the referee sees them, so a pin line measured off the source frame
+     * keeps meaning the same thing at any {@code --scale} -- which is what
+     * section 3.2 promises about {@code --pin-line}.
+     */
+    static ThumbWarReferee.Config refereeConfig(ThumbWarOptions options,
+                                                MultiTargetPipeline.Setup setup,
+                                                double scaleY) {
+        ThumbWarOptions.RefereeOptions given = options.referee();
+        ThumbWarReferee.Config defaults =
+                ThumbWarReferee.Config.startingPoint(defaultPinLine(setup, scaleY));
+        return new ThumbWarReferee.Config(
+                given.pinLine() != null ? given.pinLine() : defaults.pinLine(),
+                given.pinDistance() != null ? given.pinDistance() : defaults.pinDistance(),
+                given.pinHold() != null ? given.pinHold() : defaults.pinHoldSeconds(),
+                given.leadMargin() != null ? given.leadMargin() : defaults.leadMargin(),
+                defaults.missingTolerance());
+    }
+
+    /**
+     * The fallback pin line: the top of the bottom third of the crop, as
+     * {@code notes/goals.md} suggests.
+     *
+     * <p>This is a guess and will usually be wrong, because a pin line is a
+     * property of the shot, not of the algorithm -- it depends on how high in
+     * frame the hands are held. A crop drawn tightly around the play area makes
+     * it a reasonable guess; a full-frame run makes it a poor one. The app
+     * prints the value it used and says where it came from, so a run that never
+     * declares a pin is diagnosable instead of mysterious.
+     *
+     * <p>{@link MultiTargetPipeline.Setup}'s crop is in decoded-frame pixels,
+     * so it is converted back to source pixels here -- the referee works in
+     * source coordinates, and an unconverted value would move the pin line
+     * every time {@code --scale} changed.
+     */
+    private static double defaultPinLine(MultiTargetPipeline.Setup setup, double scaleY) {
+        double inFrame = setup.cropY() + setup.cropHeight() * 2.0 / 3.0;
+        return inFrame / scaleY;
+    }
+
+    private static void reportReferee(ThumbWarOptions options, ThumbWarReferee.Config config) {
+        if (options.referee().pinLine() == null) {
+            System.err.printf("No --pin-line given, so guessing y=%.0f from the crop. "
+                    + "If no pin is ever declared, this is the first thing to check: "
+                    + "measure the pinned thumb's y with --preview-frame and set it.%n",
+                    config.pinLine());
+        }
+        System.err.printf("Referee: pinLine=%.0f pinHold=%.2fs leadMargin=%.0f "
+                + "(released at %.0f) pinDistance=%.0f missingTolerance=%.2fs%n",
+                config.pinLine(), config.pinHoldSeconds(), config.leadMargin(),
+                config.leadMargin() / 2, config.pinDistance(), config.missingTolerance());
+        System.err.println("These are starting values, not tuned ones (guide.md section 5).");
     }
 
     /** Maps a source-pixel point into the decoded frame. */
