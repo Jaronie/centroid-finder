@@ -32,6 +32,34 @@ real one.
 Wave-by-wave steps, with each person's step and the condition for moving on, are
 in section 4.
 
+### Where it stands
+
+| Wave | Seadrah (`processor/`) | Jaron (server, UI, rules) |
+|---|---|---|
+| 0 — contracts | done | footage **not recorded** |
+| 1 — find the tips | done | referee done; seed picker and `/sample` outstanding |
+| 2 — track them | done | plots and verdict display outstanding |
+| 3 — wire it up | done | preview endpoint, `ProcessController`, UI outstanding |
+| 4 — tune | blocked on footage | blocked on footage |
+
+**Built and passing end to end:** mask → geodesic tips → tracker → referee →
+CSV, driven by the `ThumbWarApp` CLI and reachable through `JobRunner`. 327
+processor tests, 98 server tests. A full-clip run produces a real `state`
+column, and a pin verdict has been observed on `thumb-war.mp4`.
+
+**The two things standing between here and a finished project:**
+
+1. **Footage.** Everything left is measurement, and there is nothing to measure.
+   Needed: 3–5 complete games, one torture clip, and one self-thumb-war clip
+   (one person, both hands) which is the only thing that proves nothing is
+   leaning on skin colour. Read 2.6 before setting up the camera — the pinned
+   thumb has to stay visible or no clip can ever produce a win.
+2. **The UI path.** The processor side is reachable only from the command line.
+   Nothing a person clicks reaches it yet.
+
+Nothing in section 5 is tuned. Every parameter there is still a guess, and the
+`pinLine` subsection explains the one that bites.
+
 ---
 
 ## 1. Decisions
@@ -103,6 +131,15 @@ the two thumbs are a single connected blob.
 pixel: take every pixel within a small distance of the geodesic maximum and
 average them. One pixel is noisy; the tip region is stable.
 
+**Each anchor searches only the pixels it owns.** A pixel belongs to whichever
+anchor reaches it in fewer steps. Without that restriction the paragraph above
+is wrong in the most ordinary frame there is: with a tight crop *both* arms run
+off the edge, so the single farthest point through the shape from P1's anchor is
+the far edge of P2's arm — farther than P1's own thumb, and not a thumb at all.
+The first implementation put P1's tip out on the opposite wrist. Ownership is
+the same principle the design already rests on, applied per pixel: a thumb
+belongs to the arm it is attached to.
+
 ### 2.4 Temporal continuity
 
 The geodesic result is checked against the previous frame before it is accepted.
@@ -110,10 +147,64 @@ A tip that jumps farther than a thumb can move in one frame is rejected and the
 predicted position (last known plus velocity) is reported instead, marked
 `PREDICTED`. This catches the cases where the mask breaks down for a frame.
 
+Speeds are in **pixels per second**, not per frame, so the same numbers hold at
+any frame rate, and they are converted into the decoded frame's pixels when
+`--scale` is in play. An unconverted limit at `--scale=0.5` is twice as
+permissive as intended, and the rejection quietly stops rejecting.
+
+### 2.4.1 Which tip is whose is decided here, not in 2.3
+
+Geodesic ownership answers *where the two extremities are*. It is not reliable
+for *whose they are*, and the difference matters as soon as the thumbs cross.
+
+Ownership assigns a tip by which side of the frame it is on. Once P1's thumb
+leans past the midline, P2's anchor genuinely does reach it in fewer steps, and
+the two labels swap. Three things were tried against synthetic crossings before
+accepting that:
+
+- **A turn penalty** on the path, so rounding a corner at the crossing costs
+  something. No effect at any penalty from 0 to 4000. The thumbs are about ten
+  pixels wide, so a path turns *inside* the blob in free 45° steps and never
+  pays.
+- **Jump rejection** (2.4) on its own. The swap is smooth — measured per-frame
+  movement through a crossing stays at 1–4 px — so there is no jump to catch.
+- **Skeletonising first**, so a junction forces a sharp turn. Thinning a
+  crossing produces a **Y, not an X**: the thumbs' bases are closer together
+  than the thumbs are wide, so their lower halves merge into one trunk. A Y does
+  not record which branch joins which hand. (Worth noting separately: on
+  non-crossing scenes the skeleton was about 7× more accurate, 1 px error
+  against 7 px. It is a precision idea, not a crossing fix.)
+
+The silhouette does not contain the answer. Which thumb passes over the other is
+depth, and a mask has no depth.
+
+**So the tracker labels, and it labels by momentum.** The tip finder emits two
+*unlabelled* extremities; each frame the tracker scores both pairings against
+where the two thumbs were predicted to be and takes the better fit. On synthetic
+crossings this holds identity at every speed tested, from 5° to 30° of rotation
+per frame, and it correctly declines to swap when the thumbs approach and
+retreat without crossing. Geodesic ownership is still used, but only to label
+the first frame and to recover after a long `MISSING`.
+
+**The known gap:** thumbs that park together motionless for roughly ten frames
+and then separate. Velocity has decayed by then and the choice is a coin flip.
+Matching on the last *significant* direction of travel, rather than the current
+one, softens it but does not remove it. A long motionless dwell is a pin, and a
+pin is decided by y-ordering, so this degrades into a wrong position rather than
+a wrong winner — the same way 2.6 does.
+
 ### 2.5 When the blob does split
 
 Two separate components above the minimum size is the easy case: assign each
 component to whichever anchor it contains, and take the tip within each.
+
+`SPLIT` versus `MERGED` is decided by asking whether **the two anchors are in
+the same connected component**, not by counting blobs over a size threshold.
+Counting says "there are two components somewhere in the crop", which a patch of
+mis-thresholded background satisfies as well as a second hand: on real footage
+that rule called 570 frames of plainly clasped hands `SPLIT`. Reachability
+between the arms is what the column is actually claiming. The minimum size is
+still used, for its other job — deciding there is no hand in the crop at all.
 
 ### 2.6 The honest limit
 
@@ -125,7 +216,21 @@ point of the pinned thumb, which is still on that thumb's own side and still
 below the pinning thumb. The y-ordering stays correct, and the y-ordering is the
 verdict. We report a slightly wrong *position* rather than a wrong *winner*.
 
-Measure this against footage rather than trusting the paragraph above.
+**Measured, and the paragraph above is too optimistic.** On the clasped stretch
+of `thumb-war.mp4` the two tips do not stay ordered — they collapse onto each
+other, 3–5 px apart, with the y gap at 0 or 1 px for seconds at a time. There is
+not a slightly wrong position; there is one visible tip being reported twice.
+
+That propagates exactly as far as it has to and no further. With no vertical gap
+there is no leader, and with no leader the referee declares no pinner, so the
+run ends in `NEUTRAL`/`*_LEADING` rather than naming a wrong winner. The failure
+is a refusal to call it, which is the right way for this to break.
+
+What it means in practice: **a clip where the pinned thumb disappears from the
+silhouette cannot produce a win verdict, by any amount of tuning.** The camera
+has to be placed so the pinned tip stays visible — far enough side-on that the
+pinning thumb does not occlude it. That is a constraint on the footage, not a
+bug to fix in the code, and it is the main thing to get right while recording.
 
 ---
 
@@ -242,8 +347,14 @@ Nothing can be tuned, and nothing can be built against, until this exists.
       render on day one — `processor/src/test/resources/thumbwar/sample-tracks.csv`,
       299 rows covering a broken pin, a held pin, `PREDICTED` and `MISSING`
       frames, and a `P2_WINS` verdict. Its README lists the parameter values the
-      authored `state` column assumes; the referee has to agree with them or the
-      fixture stops being a usable test input
+      `state` column assumes; the referee has to agree with them or the fixture
+      stops being a usable test input
+- [x] and it is held to that: the positions are authored by hand, but the
+      `state` column is **derived** from them by an independent implementation
+      of the rules in `sample-tracks.py`, and
+      `SampleTracksRefereeTests` asserts that `ThumbWarReferee` reproduces all
+      299 states. Hand-asserted states drifted out of agreement once already —
+      a label can describe a frame the positions have not reached yet
 
 **Exit:** footage recorded, contracts agreed, sample CSV handed over.
 
@@ -254,16 +365,16 @@ Nothing can be tuned, and nothing can be built against, until this exists.
 The risky wave. Both halves are self-contained and neither needs the other.
 
 **Seadrah:** tip extraction on synthetic shapes, no video involved.
-- [ ] `BinaryMask` — binarize + crop into an `int[][]`, carrying the offset
+- [x] `BinaryMask` — binarize + crop into an `int[][]`, carrying the offset
       needed to map back to full-frame coordinates
-- [ ] `GeodesicField` — BFS through the mask from a set of start pixels,
+- [x] `GeodesicField` — BFS through the mask from a set of start pixels,
       returning a distance field. Same flood-fill machinery as
       `DfsBinaryGroupFinder`, different accumulation
-- [ ] `AnchorLocator` — the mask's border-contact regions, each attributed to P1
+- [x] `AnchorLocator` — the mask's border-contact regions, each attributed to P1
       or P2 by the seed clicks
-- [ ] `ThumbTipFinder` — per anchor, the centroid of the pixels within
+- [x] `ThumbTipFinder` — per anchor, the centroid of the pixels within
       `tipRadius` of that anchor's geodesic maximum
-- [ ] Tests: two rounded-rectangle "thumbs" over a "fist" mass, drawn in code
+- [x] Tests: two rounded-rectangle "thumbs" over a "fist" mass, drawn in code
       and moved by hand into crossed and fully overlapping positions. The
       expected tips are known exactly, so these assert positions, not ranges
 
@@ -273,10 +384,10 @@ The risky wave. Both halves are self-contained and neither needs the other.
       two markers and the pick order
 - [ ] `GET /sample/{filename}?x=X&y=Y` — the RRGGBB at that pixel, reusing the
       cached first-frame path `ThumbnailController` already has
-- [ ] `ThumbWarReferee` — the pure state machine from section 2 of
+- [x] `ThumbWarReferee` — the pure state machine from section 2 of
       `notes/goals.md`, over `(seconds, p1, p1src, p2, p2src)`. No video, no
       I/O, no dependency on the tracker, so it can be written now
-- [ ] Referee tests on fabricated sequences: a clean pin and win, a pin broken
+- [x] Referee tests on fabricated sequences: a clean pin and win, a pin broken
       just short of `pinHold`, jittery ties around `leadMargin`, a tip missing
       mid-pin, and neither thumb ever crossing the pin line
 
@@ -286,19 +397,33 @@ not, the order of fixes is: tighten the crop, then skeleton-based tip
 extraction, then enable the color cue, then reconsider markers. **Do not build
 wave 2 on a failing gate.**
 
+> **Outcome.** Separated, merged and pinned all pass; a symmetric X crossing
+> fails, with the two tips exactly swapped. The fallback order above was worked
+> through and the first two do not apply — the crop cannot separate two thumbs
+> that overlap each other, and skeletonising a crossing yields a Y that has
+> already lost the information. The reason is in 2.4.1: no per-frame method on
+> a silhouette can resolve it. The gate was met instead by moving the labelling
+> into the tracker, where momentum settles it, so wave 2 is not built on a
+> failing gate — it is what fixed it. The colour cue remains available for the
+> dwell case and is still barred from deciding alone.
+
+On real footage the merged case passes: at 15s in `thumb-war.mp4` both tips land
+within 6 px of hand-measured positions, in one connected blob, with the two
+players' different skin tones under a single threshold.
+
 ---
 
 ### Wave 2 — Track them over time
 
 **Seadrah:** turn per-frame tips into two time series.
-- [ ] `TrackedTarget` — name, anchor, last known tip, velocity, optional color
-- [ ] `TipTracker` — temporal continuity: velocity prediction, jump rejection,
+- [x] `TrackedTarget` — name, anchor, last known tip, velocity, optional color
+- [x] `TipTracker` — temporal continuity: velocity prediction, jump rejection,
       and the `SPLIT`/`MERGED`/`PREDICTED`/`MISSING` bookkeeping
-- [ ] `TopNComponentSelector` — top N groups above a minimum size, for the split
+- [x] `TopNComponentSelector` — top N groups above a minimum size, for the split
       case and for noise filtering
-- [ ] `MultiTargetPipeline` — iterates `Iterable<VideoFrame>` like
+- [x] `MultiTargetPipeline` — iterates `Iterable<VideoFrame>` like
       `VideoPipeline`, reuses `FrameValidator`, emits two tips plus sources
-- [ ] `MultiCentroidCsvWriter` — the format in 3.1
+- [x] `MultiCentroidCsvWriter` — the format in 3.1
 
 **Jaron:** make two tracks and a verdict visible.
 - [ ] Parse the 3.1 CSV and plot both tips' y over time
@@ -313,17 +438,25 @@ wave 2 on a failing gate.**
 `--color-cue=off` and plot it. The two tracks stay separated for the whole clip.
 That is the hardest case we care about; if it holds, the approach is sound.
 
+> **Outcome: not met, and cannot be assessed yet** — the self-thumb-war clip
+> does not exist. On synthetic crossings the tracks hold identity on every
+> frame. On `thumb-war.mp4` they do not: across 889 frames the two tips come
+> within 5 px of each other on 130 of 820 frames with tips, almost all during
+> the clasp, where the pinned tip is not in the silhouette at all. See 2.6 —
+> that is a limit of the footage, not of the tracker, and this gate stays open
+> until there is a clip that can test it.
+
 ---
 
 ### Wave 3 — Wire it end to end
 
 **Seadrah:** the CLI, including a single-frame mode.
-- [ ] `ThumbWarApp` — CLI entry point, reusing the existing crop/scale parsing
-- [ ] `--preview-frame=N` — run the tracker on **one** frame and print the two
+- [x] `ThumbWarApp` — CLI entry point, reusing the existing crop/scale parsing
+- [x] `--preview-frame=N` — run the tracker on **one** frame and print the two
       tips as JSON on stdout, instead of writing a CSV. This is what makes live
       tuning possible without a second implementation of the algorithm
-- [ ] `--start` / `--end` time range
-- [ ] `JobRunner` — pass the new flags through
+- [x] `--start` / `--end` time range
+- [x] `JobRunner` — pass the new flags through
 
 **Jaron:** the parameters, the preview endpoint, and the tests.
 - [ ] `GET /preview/{filename}?p1Seed=&p2Seed=&crop=&tipRadius=&minSize=` —
@@ -340,6 +473,14 @@ That is the hardest case we care about; if it holds, the approach is sound.
 
 **Exit:** an end-to-end run from the UI produces a CSV with a `state` column and
 a verdict, on at least one real clip.
+
+> **Outcome: half met.** From the command line it works — a run on
+> `thumb-war.mp4` writes a real `state` column with leads and a `P2_PINNING`
+> stretch in it. `ThumbWarApp` builds a configured `ThumbWarReferee` from the
+> 3.2 flags, and `JobRunner` passes them through, so the server can drive it.
+> What is missing is the UI path: the preview endpoint, the parameters in
+> `ProcessController`, and anything a person clicks. **From the UI** is still
+> false.
 
 ---
 
@@ -379,21 +520,65 @@ Only after wave 4. Pick by what the footage showed you needed.
 
 ## 5. Parameters
 
-Fill these in during wave 4.
+The last column gets filled in during wave 4, from footage.
 
-| Parameter | Meaning | Value that worked |
-|---|---|---|
-| `minSize` | smallest group that counts; filters noise | |
-| `tipRadius` | how much of the tip is averaged into the point | |
-| `pinLine` | y below which a pin can be declared | |
-| `pinHold` | seconds a pin must hold to win | |
-| `pinDistance` | how close the tips must be to count as a pin | |
-| `leadMargin` | y difference before the leader changes (hysteresis) | |
-| max tip jump | per-frame movement beyond which a tip is rejected | |
-| `missingTolerance` | how long a tip can be absent before state stops advancing | |
+| Parameter | Meaning | Starting value | Value that worked |
+|---|---|---|---|
+| `minSize` | smallest group that counts; filters noise | 400 | |
+| `tipRadius` | how much of the tip is averaged into the point | 6 | |
+| `pinLine` | y **both** tips must be below for a pin; see below | per clip | |
+| `pinHold` | seconds a pin must hold to win | 3.0 | |
+| `pinDistance` | how close the tips must be to count as a pin | 40 px | |
+| `leadMargin` | y difference before the leader changes | 12 px | |
+| `leadRelease` | y difference below which a lead lapses back to neutral | 6 px | |
+| max tip speed | px **per second** beyond which a tip is rejected (2.4) | 900 | |
+| `missingTolerance` | how long a tip can be absent before state stops advancing | 0.25 s | |
+| `stillSpeed` | px/s below which a thumb counts as stopped, for 2.4.1 matching | 15 | |
+
+The starting values are what the code uses when a flag is omitted
+(`ThumbWarReferee.Config.startingPoint` and `TipTracker.Config.defaults`). They
+are **guesses**, not measurements — they are the numbers the hand-written
+fixture was authored against, which makes them a defensible place to begin and
+nothing more. `ThumbWarApp` prints the set it used on stderr for exactly this
+reason: a verdict is only as good as the numbers behind it.
+
+`missingTolerance` has no flag in the frozen 3.2 contract, so it can only be
+changed in code. If wave 4 needs to tune it, 3.2 has to grow a flag first.
 
 Every timer uses frame **timestamps**, never frame counts, so the rules are
 identical at any FPS and any `--scale`.
+
+### `pinLine` goes above the pinning thumb, not between the thumbs
+
+This one cost an afternoon, so it is written down. The pin test is that **both**
+tips are below the line. In a pin the pinning thumb rests *on top of* the pinned
+one, so the line has to sit above the **pinner's** tip while still staying below
+the thumbs' height in open play. In the sample fixture that means y = 125,
+against a pinner at y ≈ 128, a pinned thumb at y ≈ 152, and open play at
+y ≈ 90–96.
+
+A line drawn in the gap *between* the two tips — y = 145 there — reads naturally
+and is wrong. The pinner is above it, "both below" is never true, and **no pin
+is ever declared**: the run comes out as `NEUTRAL` and `*_LEADING` with no pin,
+no hold and no winner, and nothing anywhere reports an error. That is how the
+fixture and `ThumbWarReferee` first disagreed on 158 of 299 rows with the code
+on both sides correct.
+
+So `pinLine` is a property of the shot, not of the algorithm, and it is the one
+parameter worth setting by hand on every clip. Measure it with
+`--preview-frame`: find the pinner's tip y during a real pin and put the line
+just above it. An omitted `--pin-line` is guessed from the crop and says so on
+stderr, because the symptom of a bad one is silence.
+
+`SampleTracksRefereeTests.aPinLineBetweenTheTwoTipsMakesAPinImpossible` is
+pinned to this mistake.
+
+`leadMargin` needs the second threshold next to it. With a single number a
+near-tie flickers between `NEUTRAL` and `*_LEADING` frame by frame: the gap
+crosses the margin in both directions on nothing but tip noise. A lead has to
+*open* by `leadMargin` and then holds until the gap collapses below
+`leadRelease`. The hand-written fixture in
+`processor/src/test/resources/thumbwar/` uses 12 px and 6 px.
 
 ---
 
