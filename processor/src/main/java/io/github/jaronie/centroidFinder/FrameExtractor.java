@@ -31,6 +31,7 @@ public class FrameExtractor implements Iterable<VideoFrame>, AutoCloseable {
     private final double fps;
     private final int nativeWidth;
     private final int nativeHeight;
+    private final int quarterTurns;
     private boolean iterated = false;
 
     public FrameExtractor(String videoPath) {
@@ -77,6 +78,45 @@ public class FrameExtractor implements Iterable<VideoFrame>, AutoCloseable {
             throw new IllegalArgumentException("Could not open video: " + videoPath, e);
         }
         this.fps = grabber.getFrameRate();
+        this.quarterTurns = quarterTurnsFor(grabber.getDisplayRotation());
+    }
+
+    /**
+     * How many quarter turns clockwise a decoded frame needs to be upright.
+     *
+     * <p>Phones record in one sensor orientation and store a display matrix
+     * saying how to turn it. FFmpeg's own tools apply that matrix; JavaCV's
+     * grabber does not, so without this every clip shot in portrait arrives
+     * rotated 90 degrees -- which silently makes the image's **x** axis the
+     * real-world vertical. For this project that is fatal rather than
+     * cosmetic: the whole verdict is a y-ordering (section 3.1 of the guide),
+     * so a sideways frame does not look wrong, it quietly decides the wrong
+     * winner. Every clip recorded for wave 4 is affected.
+     *
+     * <p>Anything that is not a multiple of 90 is ignored rather than
+     * approximated: an arbitrary rotation would need resampling, no camera
+     * produces one, and guessing would be worse than leaving it alone.
+     */
+    static int quarterTurnsFor(double displayRotation) {
+        if (Double.isNaN(displayRotation) || Double.isInfinite(displayRotation)) {
+            return 0;
+        }
+        double turns = -displayRotation / 90.0;        // display matrix is counter-clockwise
+        double rounded = Math.rint(turns);
+        if (Math.abs(turns - rounded) > 1e-6) {
+            return 0;                                   // not a quarter turn; leave it alone
+        }
+        return (int) (((long) rounded % 4 + 4) % 4);
+    }
+
+    /** Whether the rotation exchanges the width and height. */
+    private boolean swapsAxes() {
+        return (quarterTurns & 1) == 1;
+    }
+
+    /** Quarter turns clockwise applied to each frame; 0 when the file is upright. */
+    public int rotationQuarterTurns() {
+        return quarterTurns;
     }
 
     /**
@@ -124,30 +164,35 @@ public class FrameExtractor implements Iterable<VideoFrame>, AutoCloseable {
         }
     }
 
-    /** Width of the frames this extractor hands out, after any scaling. */
-    public int width()  { return grabber.getImageWidth(); }
+    // Every dimension below is reported as the caller sees the frame, after
+    // rotation. A quarter turn exchanges the two, and reporting the decoded
+    // size instead would make FrameValidator reject every frame of a rotated
+    // clip for "wrong size".
 
-    /** Height of the frames this extractor hands out, after any scaling. */
-    public int height() { return grabber.getImageHeight(); }
+    /** Width of the frames this extractor hands out, after scaling and rotation. */
+    public int width()  { return swapsAxes() ? grabber.getImageHeight() : grabber.getImageWidth(); }
 
-    /** Width of the source video, regardless of scaling. */
-    public int nativeWidth()  { return nativeWidth; }
+    /** Height of the frames this extractor hands out, after scaling and rotation. */
+    public int height() { return swapsAxes() ? grabber.getImageWidth() : grabber.getImageHeight(); }
 
-    /** Height of the source video, regardless of scaling. */
-    public int nativeHeight() { return nativeHeight; }
+    /** Width of the source video as displayed, regardless of scaling. */
+    public int nativeWidth()  { return swapsAxes() ? nativeHeight : nativeWidth; }
+
+    /** Height of the source video as displayed, regardless of scaling. */
+    public int nativeHeight() { return swapsAxes() ? nativeWidth : nativeHeight; }
 
     /**
      * The horizontal scale actually in effect: delivered width over source
      * width. Rounding to whole pixels means this can differ slightly from the
      * requested scale, so it is reported rather than assumed.
      */
-    public double scaleX() { return (double) width() / nativeWidth; }
+    public double scaleX() { return (double) width() / nativeWidth(); }
 
     /** The vertical scale actually in effect. */
-    public double scaleY() { return (double) height() / nativeHeight; }
+    public double scaleY() { return (double) height() / nativeHeight(); }
 
     /** Whether frames are being delivered at a reduced size. */
-    public boolean isScaled() { return width() != nativeWidth || height() != nativeHeight; }
+    public boolean isScaled() { return width() != nativeWidth() || height() != nativeHeight(); }
 
     @Override
     public Iterator<VideoFrame> iterator() {
@@ -167,8 +212,9 @@ public class FrameExtractor implements Iterable<VideoFrame>, AutoCloseable {
                     if (frame == null) return null; // end of stream
 
                     BufferedImage converted = converter.getBufferedImage(frame);
-                    // The converter reuses its image buffer when the next frame is decoded.
-                    BufferedImage image = converted == null ? null : copyOf(converted);
+                    // The converter reuses its image buffer when the next frame
+                    // is decoded, so this both copies and applies the rotation.
+                    BufferedImage image = converted == null ? null : upright(converted);
                     double seconds = grabber.getTimestamp() / 1_000_000.0;
                     if (seconds <= 0 && index > 0 && fps > 0) seconds = index / fps; // fallback
                     return new VideoFrame(index++, seconds, image);
@@ -188,11 +234,30 @@ public class FrameExtractor implements Iterable<VideoFrame>, AutoCloseable {
         };
     }
 
-    private static BufferedImage copyOf(BufferedImage source) {
+    /**
+     * A private copy of the frame, turned upright.
+     *
+     * <p>The copy is not optional: the converter hands back the same buffer
+     * every frame. The rotation is folded into it so an upright file costs
+     * exactly what it did before.
+     */
+    private BufferedImage upright(BufferedImage source) {
+        int width = source.getWidth();
+        int height = source.getHeight();
+        boolean swap = swapsAxes();
+
         BufferedImage copy = new BufferedImage(
-                source.getWidth(), source.getHeight(), BufferedImage.TYPE_INT_RGB);
+                swap ? height : width, swap ? width : height, BufferedImage.TYPE_INT_RGB);
         Graphics2D graphics = copy.createGraphics();
         try {
+            if (quarterTurns != 0) {
+                // Rotate about the destination's centre, then bring the
+                // source's centre onto it, so the turn lands inside the
+                // (possibly transposed) bounds rather than off the canvas.
+                graphics.translate(copy.getWidth() / 2.0, copy.getHeight() / 2.0);
+                graphics.rotate(Math.toRadians(90.0 * quarterTurns));
+                graphics.translate(-width / 2.0, -height / 2.0);
+            }
             graphics.drawImage(source, 0, 0, null);
         } finally {
             graphics.dispose();
