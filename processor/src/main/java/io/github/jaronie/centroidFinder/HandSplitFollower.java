@@ -1,0 +1,188 @@
+package io.github.jaronie.centroidFinder;
+
+import java.awt.image.BufferedImage;
+import java.util.ArrayDeque;
+
+/**
+ * Follows both thumbs by splitting the hands apart from the HANDS outward.
+ *
+ * <p>The user clicks each player's hand, not their thumb. Each frame the
+ * watershed grows P1's region from P1's hand and from where P1's arm enters on
+ * the left, and P2's from P2's hand and the right. Each thumb is then found
+ * inside its own player's region.
+ *
+ * <p>Why from the hands: a thumb joins its own hand through smooth, unbroken
+ * skin at its base, but touches the other thumb only across a crease. Grown
+ * from the hands, each region reaches its own thumb through the base before
+ * the other region can get there across the crease, so the dividing line falls
+ * between the thumbs. Grown from the thumb tips instead
+ * ({@link ThumbSplitFollower}), the two starting points end up a few pixels
+ * apart whenever one thumb presses on the other, and the line falls on
+ * whichever crease is nearby -- often a wrinkle inside one thumb, which is how
+ * the front of P1's thumb got labelled P2 on p1_win.
+ *
+ * <p>The thumb tip is the point of the player's region farthest from their
+ * hand, measured through the region, among the points above the hand: the
+ * thumb is the part that sticks out upward.
+ */
+public final class HandSplitFollower {
+
+    /**
+     * @param padding    how far around the hands the split extends; it has to
+     *                   reach the thumbs above them
+     * @param handRadius size of the patch around each hand click that seeds
+     *                   that player's region
+     * @param snapRadius how far a hand point may move to land on skin
+     */
+    public record Config(int padding, int handRadius, int snapRadius) {
+        public Config {
+            if (padding < 1 || handRadius < 1 || snapRadius < 0) {
+                throw new IllegalArgumentException("Bad config: " + this);
+            }
+        }
+    }
+
+    private final Config config;
+    private final RednessShareBinarizer skin = new RednessShareBinarizer();
+
+    private double hand1X, hand1Y, hand2X, hand2Y;
+    private boolean started;
+    private WatershedSplitter.Split lastSplit;
+    private int[] lastLuma;
+
+    public HandSplitFollower(Config config) {
+        this.config = config;
+    }
+
+    /** Takes the two hand clicks, in the frame's coordinates. */
+    public void start(Coordinate p1Hand, Coordinate p2Hand) {
+        hand1X = p1Hand.x(); hand1Y = p1Hand.y();
+        hand2X = p2Hand.x(); hand2Y = p2Hand.y();
+        started = true;
+    }
+
+    public FrameTips update(BufferedImage frame, double seconds) {
+        if (!started) throw new IllegalStateException("start(...) first");
+
+        // The hands move: shift each hand point by how far that player's
+        // region moved since the last frame.
+        int[] luma = ThumbSplitFollower.luma(frame);
+        if (lastSplit != null && lastLuma != null && lastLuma.length == luma.length) {
+            int[] s1 = ThumbSplitFollower.estimateShift(lastLuma, luma, frame.getWidth(),
+                    frame.getHeight(), lastSplit, WatershedSplitter.FIRST);
+            int[] s2 = ThumbSplitFollower.estimateShift(lastLuma, luma, frame.getWidth(),
+                    frame.getHeight(), lastSplit, WatershedSplitter.SECOND);
+            hand1X += s1[0]; hand1Y += s1[1];
+            hand2X += s2[0]; hand2Y += s2[1];
+        }
+        lastLuma = luma;
+
+        Coordinate hand1 = snap(frame, (int) hand1X, (int) hand1Y);
+        Coordinate hand2 = snap(frame, (int) hand2X, (int) hand2Y);
+        if (hand1 != null) { hand1X = hand1.x(); hand1Y = hand1.y(); }
+        if (hand2 != null) { hand2X = hand2.x(); hand2Y = hand2.y(); }
+
+        int pad = config.padding();
+        int left = (int) Math.min(hand1X, hand2X) - pad;
+        int right = (int) Math.max(hand1X, hand2X) + pad;
+        // Thumbs stand well above the middle of the hand: at 1.5x padding the
+        // box top cut through them on p1_win, and the "tip" jumped between
+        // whatever bits of hand were left.
+        int top = (int) Math.min(hand1Y, hand2Y) - pad * 4;
+        int bottom = (int) Math.max(hand1Y, hand2Y) + pad / 2;
+
+        WatershedSplitter.Split split = WatershedSplitter.split(frame, skin,
+                left, top, right - left, bottom - top, hand1, hand2, config.handRadius(),
+                null, 0, new int[2], new int[2], true);
+        lastSplit = split;
+
+        Coordinate tip1 = hand1 == null ? null : highest(split, WatershedSplitter.FIRST);
+        Coordinate tip2 = hand2 == null ? null : highest(split, WatershedSplitter.SECOND);
+
+        return new FrameTips(seconds,
+                tip1 != null ? new TipResult(Anchor.P1, tip1, TipSource.MERGED) : TipResult.missing(Anchor.P1),
+                tip2 != null ? new TipResult(Anchor.P2, tip2, TipSource.MERGED) : TipResult.missing(Anchor.P2));
+    }
+
+    /** The split from the most recent frame, for inspection. */
+    public WatershedSplitter.Split lastSplit() {
+        return lastSplit;
+    }
+
+    /** Where each hand point is now, for inspection. */
+    public Coordinate hand(String player) {
+        return Anchor.P1.equals(player)
+                ? new Coordinate((int) hand1X, (int) hand1Y)
+                : new Coordinate((int) hand2X, (int) hand2Y);
+    }
+
+    /**
+     * The point of this player's region farthest from their hand, measured
+     * through the region, among the points above the hand. If no part of the
+     * region is above the hand, the thumb is not showing.
+     */
+    private static Coordinate thumbTip(WatershedSplitter.Split split, int label, Coordinate hand) {
+        int w = split.width(), h = split.height();
+        int sx = hand.x() - split.x0(), sy = hand.y() - split.y0();
+        if (sx < 0 || sy < 0 || sx >= w || sy >= h) return null;
+        int start = sy * w + sx;
+        if (split.labels()[start] != label) return null;
+
+        int[] distance = new int[w * h];
+        java.util.Arrays.fill(distance, -1);
+        ArrayDeque<Integer> queue = new ArrayDeque<>();
+        distance[start] = 0;
+        queue.add(start);
+        int best = -1, bestDistance = -1;
+        while (!queue.isEmpty()) {
+            int i = queue.poll();
+            int x = i % w, y = i / w;
+            if (y < sy && (distance[i] > bestDistance
+                    || (distance[i] == bestDistance && y < best / w))) {
+                bestDistance = distance[i];
+                best = i;
+            }
+            int[] next = {x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1,
+                          y > 0 ? i - w : -1, y < h - 1 ? i + w : -1};
+            for (int j : next) {
+                if (j < 0 || distance[j] >= 0 || split.labels()[j] != label) continue;
+                distance[j] = distance[i] + 1;
+                queue.add(j);
+            }
+        }
+        if (best < 0) return null;
+        return new Coordinate(split.x0() + best % w, split.y0() + best / w);
+    }
+
+    private Coordinate snap(BufferedImage frame, int x, int y) {
+        int r = config.snapRadius();
+        Coordinate best = null;
+        long bestDistance = Long.MAX_VALUE;
+        for (int yy = Math.max(0, y - r); yy <= Math.min(frame.getHeight() - 1, y + r); yy++) {
+            for (int xx = Math.max(0, x - r); xx <= Math.min(frame.getWidth() - 1, x + r); xx++) {
+                if (!skin.isSkin(frame.getRGB(xx, yy))) continue;
+                long d = (long) (xx - x) * (xx - x) + (long) (yy - y) * (yy - y);
+                if (d < bestDistance) { bestDistance = d; best = new Coordinate(xx, yy); }
+            }
+        }
+        return best;
+    }
+
+    /**
+     * The highest point of this player's region: their thumb tip, now that
+     * the region really is their hand. Measuring "farthest along the hand"
+     * instead stopped short whenever a shadow gap in the skin mask cut the
+     * thumb off from the hand -- the dot sat halfway down P1's thumb on
+     * p1_win.
+     */
+    private static Coordinate highest(WatershedSplitter.Split split, int label) {
+        int w = split.width();
+        int[] labels = split.labels();
+        for (int i = 0; i < labels.length; i++) {
+            if (labels[i] == label) {
+                return new Coordinate(split.x0() + i % w, split.y0() + i / w);
+            }
+        }
+        return null;
+    }
+}

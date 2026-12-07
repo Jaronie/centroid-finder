@@ -25,9 +25,19 @@ public final class ThumbSplitFollower {
      * @param padding      how far around the two tips the split extends
      * @param snapRadius   how far a seed may move to land on skin
      */
-    public record Config(int searchRadius, int padding, int snapRadius, int seedRadius) {
+    public record Config(int searchRadius, int padding, int snapRadius, int seedRadius,
+                         boolean judgeStacking) {
         public Config(int searchRadius, int padding, int snapRadius) {
-            this(searchRadius, padding, snapRadius, Math.max(2, searchRadius / 5));
+            this(searchRadius, padding, snapRadius, Math.max(2, searchRadius / 5), false);
+        }
+
+        public Config(int searchRadius, int padding, int snapRadius, int seedRadius) {
+            this(searchRadius, padding, snapRadius, seedRadius, false);
+        }
+
+        /** The same settings with the on-top check switched on. */
+        public Config withStacking() {
+            return new Config(searchRadius, padding, snapRadius, seedRadius, true);
         }
 
         public Config {
@@ -45,6 +55,7 @@ public final class ThumbSplitFollower {
     private int lost1, lost2;
     private boolean started;
     private WatershedSplitter.Split lastSplit;
+    private int lastOnTop = WatershedSplitter.NONE;
     private int[] lastLuma;
 
     public ThumbSplitFollower(Config config) {
@@ -120,9 +131,34 @@ public final class ThumbSplitFollower {
         if (tip2 != null) { x2 = tip2.x(); y2 = tip2.y(); found2 = true; lost2 = 0; }
         else { found2 = false; lost2++; }
 
+        // While the thumbs touch, who is pinning is read from the split, not
+        // from dot heights: in the area around the two thumbs, in the columns
+        // where both hands appear, whose region is on top? When one thumb lies
+        // flat on the other, the hidden thumb's dot lands on the nearest real
+        // top of that hand -- on p1_win, P2's knuckle, sticking out past the
+        // end of P1's thumb at the same height -- so the dots read as level
+        // while P1 is plainly on top. The one underneath is reported covered,
+        // which the referee already counts as pinned by the visible one.
+        //
+        // Off by default. On the recorded clips it scored worse (4/8 against
+        // 5/8): it faithfully reports the split, and the split is still wrong
+        // for long stretches -- on p1_win from 3s P2's region spreads over the
+        // top of P1's thumb, and the check then calls P2 on top for two
+        // seconds. Switch it on once the split holds up.
+        lastOnTop = onTop(split);
+        if (config.judgeStacking()) {
+            if (lastOnTop == WatershedSplitter.FIRST) found2 = false;
+            if (lastOnTop == WatershedSplitter.SECOND) found1 = false;
+        }
+
         return new FrameTips(seconds,
                 found1 ? new TipResult(Anchor.P1, tip1, TipSource.MERGED) : TipResult.missing(Anchor.P1),
                 found2 ? new TipResult(Anchor.P2, tip2, TipSource.MERGED) : TipResult.missing(Anchor.P2));
+    }
+
+    /** Whose hand was on top where the thumbs overlapped last frame, or NONE. */
+    public int lastOnTop() {
+        return lastOnTop;
     }
 
     /** The split from the most recent frame, for inspection. */
@@ -250,7 +286,7 @@ public final class ThumbSplitFollower {
      * frame (smallest summed brightness difference). Coarse first, then
      * refined, so a 70px move costs a few thousand comparisons, not millions.
      */
-    private static int[] estimateShift(int[] before, int[] now, int width, int height,
+    static int[] estimateShift(int[] before, int[] now, int width, int height,
                                        WatershedSplitter.Split split, int label) {
         java.util.List<int[]> samples = new java.util.ArrayList<>();
         int total = 0;
@@ -293,7 +329,7 @@ public final class ThumbSplitFollower {
         return sum;
     }
 
-    private static int[] luma(BufferedImage frame) {
+    static int[] luma(BufferedImage frame) {
         int w = frame.getWidth(), h = frame.getHeight();
         int[] out = new int[w * h];
         int[] row = new int[w];
@@ -319,4 +355,49 @@ public final class ThumbSplitFollower {
                 && split.labelAt(x + SOLID, y + SOLID) == label;
     }
 
+
+    /**
+     * Whose region is on top where the two hands overlap, near the thumbs:
+     * FIRST, SECOND, or NONE when they are not stacked.
+     *
+     * <p>Only a band just below the top of the thumbs is looked at. Lower
+     * down, the clasped fingers overlap too and say nothing about the pin.
+     * Within it, each column where BOTH regions appear votes for whichever
+     * starts higher. Thumbs side by side give almost no such columns, since
+     * each column is one hand or the other, so a stalemate does not count.
+     */
+    private int onTop(WatershedSplitter.Split split) {
+        int unit = config.padding();
+        int bandHeight = Math.max(6, unit * 6 / 10);
+        int margin = Math.max(6, unit / 2);
+        int gap = Math.max(3, unit * 8 / 100);
+        int minColumns = Math.max(4, unit * 15 / 100);
+
+        int left = (int) Math.min(x1, x2) - margin, right = (int) Math.max(x1, x2) + margin;
+        int bandTop = Integer.MAX_VALUE;
+        for (int y = split.y0(); y < split.y0() + split.height() && bandTop == Integer.MAX_VALUE; y++) {
+            for (int x = left; x <= right; x++) {
+                if (split.labelAt(x, y) != WatershedSplitter.NONE) { bandTop = y; break; }
+            }
+        }
+        if (bandTop == Integer.MAX_VALUE) return WatershedSplitter.NONE;
+
+        int firstAbove = 0, secondAbove = 0;
+        for (int x = left; x <= right; x++) {
+            int top1 = -1, top2 = -1;
+            for (int y = bandTop; y <= bandTop + bandHeight; y++) {
+                int label = split.labelAt(x, y);
+                if (label == WatershedSplitter.FIRST && top1 < 0) top1 = y;
+                if (label == WatershedSplitter.SECOND && top2 < 0) top2 = y;
+            }
+            if (top1 < 0 || top2 < 0) continue;
+            if (top1 + gap <= top2) firstAbove++;
+            else if (top2 + gap <= top1) secondAbove++;
+        }
+        int stacked = firstAbove + secondAbove;
+        if (stacked < minColumns) return WatershedSplitter.NONE;
+        if (firstAbove * 10 >= stacked * 7) return WatershedSplitter.FIRST;
+        if (secondAbove * 10 >= stacked * 7) return WatershedSplitter.SECOND;
+        return WatershedSplitter.NONE;
+    }
 }

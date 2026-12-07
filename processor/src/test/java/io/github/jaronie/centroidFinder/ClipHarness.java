@@ -473,13 +473,22 @@ public final class ClipHarness {
         // starting height. The median put the line through the middle of the
         // pin itself, so about half the pin frames counted as "not low" and
         // reset the hold clock.
+        // Pin line relative to where the thumbs started. Without any line, a
+        // plain lead held for three seconds counted as a pin and four clips
+        // reported false wins at exactly 3.0s -- a pin needs a notion of
+        // "pressed down", just not necessarily this one.
         double startY = startHeight(frames);
         double pinLine = Double.isNaN(startY) ? ys.get(ys.size() / 2) : startY + 0.25 * unit;
         // Touching is judged loosely sideways: when one thumb lies across the
         // other, the two TIPS end up a thumb's length apart even though the
         // thumbs are pressed together (p3_wins_p1: ~135px).
+        // The hands are clasped for the whole game, so "are the thumbs
+        // touching" says little; the sideways limit only needs to rule out
+        // two tips on opposite sides of the frame. At 2x it broke pins
+        // whenever the pinned player's highest point jumped to another part
+        // of their hand (p1_win: x 610 <-> 870).
         ThumbWarReferee referee = new ThumbWarReferee(new ThumbWarReferee.Config(
-                pinLine, 2.0 * unit, ThumbWarReferee.DEFAULT_PIN_HOLD,
+                pinLine, 4.0 * unit, ThumbWarReferee.DEFAULT_PIN_HOLD,
                 Math.max(2, 0.10 * unit), ThumbWarReferee.DEFAULT_MISSING_TOLERANCE));
 
         for (FrameTips tips : frames) {
@@ -787,5 +796,91 @@ public final class ClipHarness {
         try (FrameExtractor extractor = new FrameExtractor(video.toString(), 1.0)) {
             return extractor.width();
         }
+    }
+
+    // ------------------------------------------------- the hand-seeded path
+
+    /** The hand-made hand clicks for a clip, from handclicks.tsv, or null. */
+    public static StartPick clickedHands(String file) {
+        try (InputStream in = ClipHarness.class.getResourceAsStream("/thumbwar/handclicks.tsv")) {
+            if (in == null) return null;
+            BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                String t = line.trim();
+                if (t.isEmpty() || t.startsWith("#")) continue;
+                String[] f = t.split("\\s+");
+                if (!f[0].equals(file)) continue;
+                return new StartPick(Double.parseDouble(f[1]),
+                        new Coordinate(Integer.parseInt(f[2]), Integer.parseInt(f[3])),
+                        new Coordinate(Integer.parseInt(f[4]), Integer.parseInt(f[5])));
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("could not read handclicks.tsv", e);
+        }
+        return null;
+    }
+
+    /**
+     * Stand-in hand clicks: the middle of the left third of the hands for P1
+     * and of the right third for P2, on the first frame.
+     */
+    public static StartPick pickHands(Path video) throws Exception {
+        try (FrameExtractor extractor = new FrameExtractor(video.toString(), DECODE_SCALE)) {
+            for (VideoFrame frame : extractor) {
+                if (frame == null || frame.image() == null) continue;
+                List<int[]> blob = handBlob(frame.image());
+                if (blob.size() < 100) continue;
+                int minX = Integer.MAX_VALUE, maxX = 0;
+                for (int[] p : blob) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); }
+                int third = (maxX - minX) / 3;
+                long lx = 0, ly = 0, ln = 0, rx = 0, ry = 0, rn = 0;
+                for (int[] p : blob) {
+                    if (p[0] < minX + third) { lx += p[0]; ly += p[1]; ln++; }
+                    else if (p[0] > maxX - third) { rx += p[0]; ry += p[1]; rn++; }
+                }
+                if (ln == 0 || rn == 0) continue;
+                return new StartPick(frame.seconds(),
+                        new Coordinate((int) (lx / ln / DECODE_SCALE), (int) (ly / ln / DECODE_SCALE)),
+                        new Coordinate((int) (rx / rn / DECODE_SCALE), (int) (ry / rn / DECODE_SCALE)));
+            }
+        }
+        throw new IllegalStateException("no hands to click on");
+    }
+
+    /** Scores a clip with the split grown from each player's hand. */
+    public static Outcome scoreByHands(String file) throws Exception {
+        Path video = clip(file);
+        StartPick clicked = clickedHands(file);
+        StartPick start = clicked != null ? clicked : pickHands(video);
+        double unit = frameWidthOf(video) * 0.125;
+
+        Path csv = Files.createTempFile("hands-", ".csv");
+        int rowsWritten = 0, both = 0;
+        try (FrameExtractor extractor = new FrameExtractor(video.toString(), SPLIT_SCALE);
+             MultiCentroidCsvWriter writer = new MultiCentroidCsvWriter(csv, false)) {
+            double decodedUnit = unit * extractor.scaleX();
+            HandSplitFollower follower = new HandSplitFollower(new HandSplitFollower.Config(
+                    (int) Math.max(20, decodedUnit),
+                    (int) Math.max(4, decodedUnit * 0.15),
+                    (int) Math.max(6, decodedUnit * 0.3)));
+            follower.start(scaleIn(start.p1(), extractor), scaleIn(start.p2(), extractor));
+            for (VideoFrame frame : extractor) {
+                if (frame == null || frame.image() == null) continue;
+                if (frame.seconds() + 1e-6 < start.seconds()) continue;
+                FrameTips found = toSourceTips(follower.update(frame.image(), frame.seconds()), extractor);
+                if (!found.p1().isMissing() && !found.p2().isMissing()) both++;
+                writer.write(found, GameState.NEUTRAL);
+                rowsWritten++;
+            }
+        }
+
+        List<String> rows = Files.readAllLines(csv);
+        Files.deleteIfExists(csv);
+        if (rows.isEmpty()) throw new IllegalStateException("no rows written");
+
+        Verdict verdict = judgeWithUnit(rows, unit);
+        return new Outcome(verdict.winner(), verdict.wonAt(),
+                rowsWritten == 0 ? 0 : (double) both / rowsWritten, unit, 0, rows.size());
     }
 }

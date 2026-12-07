@@ -35,7 +35,7 @@ public class FootagePointVerdictTests {
         for (ClipHarness.Expectation expectation : ClipHarness.expectations()) {
             if (!ClipHarness.has(expectation.file())) continue;
             try {
-                results.add(new Scored(expectation, ClipHarness.scoreBySplitting(expectation.file())));
+                results.add(new Scored(expectation, ClipHarness.scoreByHands(expectation.file())));
             } catch (Exception e) {
                 System.out.printf("%-22s FAILED TO RUN: %s%n", expectation.file(), e);
             }
@@ -55,7 +55,7 @@ public class FootagePointVerdictTests {
         }
         long scored = results.stream().filter(s -> !s.expectation().edgeCase()).count();
         long right = results.stream().filter(s -> !s.expectation().edgeCase() && s.correct()).count();
-        System.out.printf("%nwatershed score: %d/%d (edge cases not counted)%n%n", right, scored);
+        System.out.printf("%nhand-split score: %d/%d (edge cases not counted)%n%n", right, scored);
 
         // No floor asserted yet: this run exists to produce the number that
         // decides whether the approach replaces the geodesic one. Putting a
