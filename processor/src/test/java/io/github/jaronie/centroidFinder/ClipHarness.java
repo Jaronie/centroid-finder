@@ -1,0 +1,371 @@
+package io.github.jaronie.centroidFinder;
+
+import java.awt.image.BufferedImage;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.List;
+
+/**
+ * Runs a real recorded clip end to end and reports what the referee decided.
+ *
+ * <p>Everything here is derived by rule rather than typed in per clip. That is
+ * the point: a scoreboard built from eleven hand-picked parameter sets measures
+ * the picking, not the pipeline, and the whole reason this harness exists is
+ * that the wave 4 verdicts turned out to be decided by the parameters rather
+ * than by the footage. One rule for all clips, applied blind, is the only
+ * version of this number worth quoting.
+ *
+ * <p>The clips are gitignored, so callers check {@link #footageAvailable()} and
+ * skip when they are absent.
+ */
+public final class ClipHarness {
+
+    /** Where the recorded clips live, relative to the repository root. */
+    private static final Path VIDEOS = Path.of("..", "server", "data", "videos");
+
+    /** Decode scale: enough detail for a thumb, a third of the pixels to chew. */
+    public static final double DECODE_SCALE = 0.35;
+
+    /** Thresholds tried per clip; the one measuring most frames wins. */
+    private static final int[] CHROMA_THRESHOLDS = {10, 16, 22};
+
+    /**
+     * Skin is a band of "redness share", r/(r+g+b): the beige wall in this
+     * footage sits near 0.37, skin near 0.43, and the orange picture hanging
+     * behind the players is above 0.50. The upper bound is what keeps the
+     * picture out of the hand blob.
+     */
+    private static final double RED_SHARE_LO = 0.405;
+    private static final double RED_SHARE_HI = 0.500;
+
+    /** Mask resolution for the derivation pass: one cell per this many pixels. */
+    private static final int GRID = 4;
+
+    private ClipHarness() {}
+
+    // ------------------------------------------------------------ expectations
+
+    public record Expectation(String file, String expected, String note) {
+
+        /** Whether this clip has a single right answer for WHO won. */
+        public boolean scored() { return !"MULTI".equals(expected); }
+
+        /** A clip of several games back to back. */
+        public boolean multiGame() { return "MULTI".equals(expected); }
+
+        public boolean expectsNoWinner() { return "NONE".equals(expected); }
+    }
+
+    public static List<Expectation> expectations() {
+        List<Expectation> out = new ArrayList<>();
+        try (InputStream in = ClipHarness.class.getResourceAsStream("/thumbwar/clips.tsv")) {
+            if (in == null) throw new IllegalStateException("clips.tsv missing from the classpath");
+            BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                String trimmed = line.trim();
+                if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+                String[] parts = trimmed.split("\\s+", 3);
+                out.add(new Expectation(parts[0], parts[1], parts.length > 2 ? parts[2] : ""));
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("could not read clips.tsv", e);
+        }
+        return out;
+    }
+
+    public static boolean footageAvailable() {
+        return Files.isDirectory(VIDEOS);
+    }
+
+    public static Path clip(String file) {
+        return VIDEOS.resolve(file);
+    }
+
+    public static boolean has(String file) {
+        return Files.isReadable(clip(file));
+    }
+
+    // -------------------------------------------------------------- the result
+
+    /**
+     * @param winner        P1, P2 or null when no pin was ever completed
+     * @param wonAt         seconds the win landed, or null
+     * @param measured      share of rows where BOTH tips were measured
+     * @param armWidth      the length unit this clip produced, in source pixels
+     */
+    public record Outcome(String winner, Double wonAt, double measured,
+                          double armWidth, int threshold, int rows) {
+
+        public String winnerOrNone() { return winner == null ? "NONE" : winner; }
+
+        /** Whether the verdict rests on enough measurement to be worth quoting. */
+        public boolean confident() {
+            return measured >= MultiTargetPipeline.MINIMUM_MEASURED_FRACTION;
+        }
+    }
+
+    // ------------------------------------------------------------- derivation
+
+    /** Crop and target colour worked out from a few frames of the clip. */
+    private record Setup(int cropX, int cropY, int cropWidth, int cropHeight, int target) {}
+
+    private static Setup derive(Path video) throws Exception {
+        List<BufferedImage> samples = new ArrayList<>();
+        try (FrameExtractor extractor = new FrameExtractor(video.toString(), DECODE_SCALE)) {
+            int index = 0;
+            for (VideoFrame frame : extractor) {
+                if (frame == null || frame.image() == null) continue;
+                // Spread the samples through the opening of the clip rather
+                // than taking consecutive frames, which would all look alike.
+                if (index % 23 == 0) samples.add(frame.image());
+                if (samples.size() >= 4 || ++index > 200) break;
+            }
+        }
+        if (samples.isEmpty()) throw new IllegalStateException("no frames decoded");
+
+        int width = samples.get(0).getWidth();
+        int height = samples.get(0).getHeight();
+
+        List<int[]> blob = new ArrayList<>();      // {x, y, rgb}
+        BufferedImage chosen = samples.get(0);
+        for (BufferedImage sample : samples) {
+            List<int[]> component = largestSkinComponent(sample);
+            if (component.size() > blob.size()) { blob = component; chosen = sample; }
+        }
+        if (blob.size() < 150) throw new IllegalStateException("no usable hand blob");
+
+        int minY = Integer.MAX_VALUE, maxY = 0, minX = Integer.MAX_VALUE, maxX = 0;
+        long r = 0, g = 0, b = 0;
+        for (int[] p : blob) {
+            minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
+            minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]);
+            int rgb = chosen.getRGB(Math.min(width - 1, p[0]), Math.min(height - 1, p[1]));
+            r += (rgb >> 16) & 0xFF; g += (rgb >> 8) & 0xFF; b += rgb & 0xFF;
+        }
+        int n = blob.size();
+        int target = ((int) (r / n) << 16) | ((int) (g / n) << 8) | (int) (b / n);
+
+        int pad = (maxY - minY) / 8 + 8;
+        int cropY = Math.max(0, minY - pad);
+        int cropHeight = Math.min(height - cropY, (maxY - minY) + 2 * pad);
+
+        // The crop's side edges must CUT THROUGH each arm: an anchor is a
+        // border-contact region, so AnchorLocator only sees an arm that leaves
+        // the crop. When a player wears a long sleeve the skin stops at the
+        // wrist and never reaches the frame edge, so the edge comes inward to
+        // cross the hand instead. Four of the eleven clips need this.
+        int bite = Math.max(14, width / 18);
+        int cropX = minX <= bite ? 0 : minX + bite;
+        int right = maxX >= width - bite ? width : maxX - bite;
+        int cropWidth = Math.max(width / 4, right - cropX);
+
+        return new Setup(cropX, cropY, cropWidth, cropHeight, target);
+    }
+
+    /** Pixels of the biggest connected run of skin-coloured cells. */
+    private static List<int[]> largestSkinComponent(BufferedImage image) {
+        int width = image.getWidth(), height = image.getHeight();
+        int gw = width / GRID, gh = height / GRID;
+        boolean[][] skin = new boolean[gh][gw];
+        for (int gy = 0; gy < gh; gy++) {
+            for (int gx = 0; gx < gw; gx++) {
+                int rgb = image.getRGB(gx * GRID, gy * GRID);
+                int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+                int sum = r + g + b;
+                double share = sum == 0 ? 0 : (double) r / sum;
+                skin[gy][gx] = sum > 90 && r > g && g > b
+                        && share > RED_SHARE_LO && share < RED_SHARE_HI;
+            }
+        }
+
+        boolean[][] seen = new boolean[gh][gw];
+        List<int[]> best = new ArrayList<>();
+        for (int sy = 0; sy < gh; sy++) {
+            for (int sx = 0; sx < gw; sx++) {
+                if (!skin[sy][sx] || seen[sy][sx]) continue;
+                List<int[]> component = new ArrayList<>();
+                Deque<int[]> queue = new ArrayDeque<>();
+                queue.add(new int[] {sx, sy});
+                seen[sy][sx] = true;
+                while (!queue.isEmpty()) {
+                    int[] cell = queue.poll();
+                    component.add(new int[] {cell[0] * GRID, cell[1] * GRID});
+                    for (int[] d : new int[][] {{1,0},{-1,0},{0,1},{0,-1}}) {
+                        int nx = cell[0] + d[0], ny = cell[1] + d[1];
+                        if (nx >= 0 && nx < gw && ny >= 0 && ny < gh && skin[ny][nx] && !seen[ny][nx]) {
+                            seen[ny][nx] = true;
+                            queue.add(new int[] {nx, ny});
+                        }
+                    }
+                }
+                if (component.size() > best.size()) best = component;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Seeds taken from the mask the pipeline will actually build, not from the
+     * derivation heuristic. Those two disagree about what counts as skin, and a
+     * seed the mask does not consider foreground fails anchor location outright.
+     * Leftmost border region is P1, rightmost is P2 -- the convention the
+     * footage was labelled with.
+     */
+    private static Coordinate[] seeds(BufferedImage frame, ImageBinarizer binarizer, Setup setup) {
+        BinaryMask mask = BinaryMask.from(frame, binarizer,
+                setup.cropX(), setup.cropY(), setup.cropWidth(), setup.cropHeight());
+        List<List<Coordinate>> regions = new ArrayList<>(new AnchorLocator().borderRegions(mask));
+        regions.removeIf(region -> region.size() < 8);
+        if (regions.size() < 2) return null;
+        regions.sort((a, b) -> Integer.compare(b.size(), a.size()));
+        List<List<Coordinate>> biggest = regions.subList(0, Math.min(4, regions.size()));
+
+        List<Coordinate> centres = new ArrayList<>();
+        for (List<Coordinate> region : biggest) {
+            centres.add(new Anchor(Anchor.P1, region).centroid());
+        }
+        centres.sort((a, b) -> Integer.compare(a.x(), b.x()));
+        Coordinate left = centres.get(0);
+        Coordinate right = centres.get(centres.size() - 1);
+        if (left.equals(right)) return null;
+        return new Coordinate[] {mask.toFullFrame(left), mask.toFullFrame(right)};
+    }
+
+    // ------------------------------------------------------------------- run
+
+    public static Outcome score(String file) throws Exception {
+        Path video = clip(file);
+        Setup setup = derive(video);
+
+        Outcome best = null;
+        for (int threshold : CHROMA_THRESHOLDS) {
+            Outcome outcome = runOnce(video, setup, threshold);
+            if (outcome != null && (best == null || outcome.measured() > best.measured())) {
+                best = outcome;
+            }
+        }
+        if (best == null) throw new IllegalStateException("every threshold failed for " + file);
+        return best;
+    }
+
+    private static Outcome runOnce(Path video, Setup setup, int threshold) throws Exception {
+        ImageBinarizer binarizer = new DistanceImageBinarizer(
+                new ChromaticityColorDistance(), setup.target(), threshold);
+
+        Coordinate[] picked = null;
+        try (FrameExtractor extractor = new FrameExtractor(video.toString(), DECODE_SCALE)) {
+            int looked = 0;
+            for (VideoFrame frame : extractor) {
+                if (frame == null || frame.image() == null) continue;
+                picked = seeds(frame.image(), binarizer, setup);
+                if (picked != null || ++looked > 120) break;
+            }
+        }
+        if (picked == null) return null;
+
+        Path csv = Files.createTempFile("clip-" + threshold + "-", ".csv");
+        MultiTargetPipeline.Summary summary;
+        try (FrameExtractor extractor = new FrameExtractor(video.toString(), DECODE_SCALE);
+             MultiCentroidCsvWriter writer = new MultiCentroidCsvWriter(csv, false)) {
+
+            MultiTargetPipeline.Setup pipelineSetup = new MultiTargetPipeline.Setup(
+                    setup.cropX(), setup.cropY(), setup.cropWidth(), setup.cropHeight(),
+                    picked[0], picked[1], 150, extractor.scaleX(), extractor.scaleY());
+
+            summary = new MultiTargetPipeline(binarizer, pipelineSetup, new AnchorLocator(),
+                    new ThumbTipFinder(ThumbTipFinder.DEFAULT_TIP_RADIUS),
+                    new TipTracker(TipTracker.Config.defaults()),
+                    new FrameValidator(extractor.width(), extractor.height()),
+                    GameReferee.NEUTRAL, writer)
+                    .run(extractor);
+        }
+
+        List<String> rows = Files.readAllLines(csv);
+        Files.deleteIfExists(csv);
+        if (rows.isEmpty()) return null;
+
+        double armWidth = armWidthFrom(video, setup, binarizer, picked);
+        Verdict verdict = judge(rows, armWidth);
+        return new Outcome(verdict.winner, verdict.wonAt, summary.measuredFraction(),
+                armWidth, threshold, rows.size());
+    }
+
+    private static double armWidthFrom(Path video, Setup setup, ImageBinarizer binarizer,
+                                       Coordinate[] seeds) throws Exception {
+        List<Double> widths = new ArrayList<>();
+        try (FrameExtractor extractor = new FrameExtractor(video.toString(), DECODE_SCALE)) {
+            AnchorLocator locator = new AnchorLocator();
+            int looked = 0;
+            for (VideoFrame frame : extractor) {
+                if (++looked > 150 || widths.size() >= 9) break;
+                if (frame == null || frame.image() == null) continue;
+                try {
+                    BinaryMask mask = BinaryMask.from(frame.image(), binarizer,
+                            setup.cropX(), setup.cropY(), setup.cropWidth(), setup.cropHeight());
+                    widths.add(LengthScale.of(locator.locate(mask,
+                            mask.toLocal(seeds[0]), mask.toLocal(seeds[1]))).armWidth());
+                } catch (RuntimeException ignored) {
+                    // no anchors this frame
+                }
+            }
+        }
+        if (widths.isEmpty()) return LengthScale.FALLBACK_ARM_WIDTH / DECODE_SCALE;
+        Collections.sort(widths);
+        return new LengthScale(widths.get(widths.size() / 2)).toSourcePixels(DECODE_SCALE).armWidth();
+    }
+
+    private record Verdict(String winner, Double wonAt) {}
+
+    /**
+     * Replays the positions through the real referee.
+     *
+     * <p>The pin line is chosen by ONE rule for every clip -- the median height
+     * of all measured tips -- because a pin happens low, so "below the line"
+     * should mean lower than this clip's own normal. Searching per clip for the
+     * line that produces the expected answer would make the score meaningless.
+     */
+    private static Verdict judge(List<String> rows, double armWidth) {
+        List<Integer> ys = new ArrayList<>();
+        List<FrameTips> frames = new ArrayList<>();
+        for (String row : rows) {
+            String[] f = row.split(",");
+            TipResult p1 = parse(Anchor.P1, f, 1);
+            TipResult p2 = parse(Anchor.P2, f, 4);
+            frames.add(new FrameTips(Double.parseDouble(f[0]), p1, p2));
+            if (!p1.isMissing()) ys.add(p1.point().y());
+            if (!p2.isMissing()) ys.add(p2.point().y());
+        }
+        if (ys.isEmpty()) return new Verdict(null, null);
+        Collections.sort(ys);
+
+        LengthScale scale = new LengthScale(armWidth);
+        ThumbWarReferee referee = new ThumbWarReferee(new ThumbWarReferee.Config(
+                ys.get(ys.size() / 2), scale.pinDistance(),
+                ThumbWarReferee.DEFAULT_PIN_HOLD, scale.leadMargin(),
+                ThumbWarReferee.DEFAULT_MISSING_TOLERANCE));
+
+        for (FrameTips tips : frames) {
+            GameState state = referee.judge(tips);
+            if (state == GameState.P1_WINS) return new Verdict("P1", tips.seconds());
+            if (state == GameState.P2_WINS) return new Verdict("P2", tips.seconds());
+        }
+        return new Verdict(null, null);
+    }
+
+    private static TipResult parse(String player, String[] f, int i) {
+        TipSource source = TipSource.valueOf(f[i + 2]);
+        return source == TipSource.MISSING ? TipResult.missing(player)
+                : new TipResult(player,
+                        new Coordinate(Integer.parseInt(f[i]), Integer.parseInt(f[i + 1])), source);
+    }
+}

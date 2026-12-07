@@ -1,0 +1,32 @@
+# Ground truth for the wave 4 footage, as reported by the person who recorded it.
+#
+# P1 is ALWAYS the leftmost player and P2 the rightmost, which is also how the
+# seeds are assigned, so these are directly comparable to the state column.
+# A third person appears in some clips; they are still "P2" here when they are
+# on the right, because the pipeline only ever judges two sides.
+#
+# expected: P1 | P2 | NONE | MULTI
+#   NONE    the clip contains no completed pin
+#   MULTI   several games in one clip, moving through many states. Not scored
+#           for WHO won, because the question has no single answer -- and
+#           because ThumbWarReferee is terminal on the first win, so one
+#           instance can only ever report game one. Judging a clip like this
+#           properly needs the referee to be reset between games, which nothing
+#           does yet. It is still scored for "found a win at all".
+#
+# The clips themselves live in server/data/videos, which is gitignored -- they
+# are large and not ours to redistribute -- so the tests that read this file
+# skip when they are absent.
+#
+# file                    expected  note
+p1_win.MOV                P1        left player pins and holds
+p2_win.MOV                P2        right player pins and holds
+p1_wins_p3.MOV            P1        left player wins; right player is sleeved
+p3_wins_p1.MOV            P2        right player wins; right player is sleeved
+p3_stalemate.MOV          NONE      neither thumb pinned
+p3_hiding.MOV             NONE      thumbs leave frame / odd positions
+stalemate.MOV             NONE      thumbs held level, no pin
+dance.MOV                 NONE      thumbs moving, never pinning
+hide.MOV                  NONE      thumbs leave frame
+twist_separate.MOV        NONE      hands twist apart, no pin
+full_tw_tests.MP4         MULTI     every thumb-war test in one clip; many games and states

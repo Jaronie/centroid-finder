@@ -120,7 +120,8 @@ operates on the `int[][]` mask directly, not on `Group`.
 
 | Class | Role |
 |---|---|
-| `EuclideanColorDistance` | RGB euclidean distance |
+| `EuclideanColorDistance` | RGB euclidean distance. The default |
+| `ChromaticityColorDistance` | distance with brightness divided out, for uneven light. `--color-metric=chroma`. **See §5** |
 | `DistanceImageBinarizer` | pixels within `threshold` of a target color → 1. **Performance-critical; see §5** |
 | `DfsBinaryGroupFinder` | connected components, iterative stack-based flood fill |
 | `BinarizingImageGroupFinder` | binarize → group → sort |
@@ -154,6 +155,7 @@ Waves 1–3 of `guide.md` are complete; see section 4 there for status.
 | `TopNComponentSelector` | top N groups above a minimum size |
 | `MultiCentroidCsvWriter` | the 3.1 format. **Converts tips to source coordinates before the referee sees them** |
 | `MultiTargetPipeline` | per frame: validate → mask → anchors → tips → track → judge → write |
+| `LengthScale` | the length unit: distance thresholds as fractions of measured arm width. **See §5** |
 | `ThumbWarOptions` / `FrameRange` / `TipJson` | CLI parsing, the `--start`/`--end` filter, preview JSON |
 | `ThumbWarApp` | the two-thumb CLI, full-clip and single-frame preview modes |
 
@@ -170,7 +172,7 @@ java -jar centroidFinder.jar <video> <hexRRGGBB> <threshold> [out.csv] \
     --seed=P1:X,Y --seed=P2:X,Y [--start=S] [--end=E] \
     [--min-size=N] [--tip-radius=PX] \
     [--pin-line=Y] [--pin-hold=SEC] [--lead-margin=PX] [--pin-distance=PX] \
-    [--color-cue=auto|off] [--preview-frame=N]
+    [--color-cue=auto|off] [--color-metric=rgb|chroma] [--preview-frame=N]
 ```
 
 `Main` is the jar's entry point (`<jar.mainClass>` in `processor/pom.xml`) and
@@ -319,6 +321,36 @@ back to source pixels *before* `referee.judge(...)`, which is what lets
 scale conversion on the referee's parameters; `ThumbWarApp.refereeConfig` has
 tests asserting there is none.
 
+**Distance thresholds are fractions of measured arm width, not pixels.**
+`leadMargin`, `pinDistance` and max tip speed were picked on a 568x320 clip and
+the footage is 1080x1920, so they were all about a third of what they should
+be. `LengthScale` expresses them as fractions of the width of an arm where it
+crosses the crop border -- which `AnchorLocator` already computes, since an
+anchor is exactly that run of border pixels -- so they transfer across
+resolutions and camera distances. `ThumbWarApp` measures it with a short extra
+decode pass before the run and takes the median. Do not reintroduce absolute
+pixel defaults for these.
+
+**Skin under uneven light is not separable in RGB.** On the recorded footage
+the shadowed side of the clasp -- where the thumbs are -- sits further from lit
+skin (72) than the background wall does (56), so no threshold separates them
+and masks come out with the clasp punched out. `ChromaticityColorDistance`
+divides brightness out and leaves skin at 0-4.5 against wall at 8.4-9.5. It is
+opt-in via `--color-metric=chroma` and its thresholds are NOT interchangeable
+with the RGB ones -- roughly a quarter of the value. It gets noisy on near-black
+pixels, so a very dark scene is a reason to prefer RGB.
+
+**A pin is a shape, not a proximity.** Testing it as one euclidean distance
+cannot tell thumbs stacked one on another from thumbs side by side at the same
+height, and that let a ten-second stalemate report a winner. `ThumbWarReferee`
+now tests horizontal closeness and vertical separation separately. See
+`guide.md` 2.7.
+
+**`ThumbWarReferee` is terminal on the first win**, so a clip containing
+several games can only ever report game one. `full_tw_tests.MP4` is such a
+clip. Nothing resets the referee between games yet, and the CSV has no notion
+of where one game ends.
+
 **Nothing in `guide.md` section 5 is tuned.** Every parameter default is a
 guess — specifically, the numbers the hand-written fixture was authored against.
 `ThumbWarApp` prints the set it used on stderr. Treat a verdict as provisional
@@ -328,7 +360,7 @@ until wave 4 has measured these against real footage.
 
 ## 6. Testing
 
-The processor suite is at **327 tests** (2 skipped); the server has **79 unit**
+The processor suite is at **362 tests** (2 skipped, plus the footage integration tests); the server has **79 unit**
 and **19 integration**. CI enforces a floor on both counts, so a change that
 drops the count fails even if nothing is red.
 
@@ -364,6 +396,14 @@ Conventions:
   `j()` jitter calls draw from one shared stream, so reordering them moves every
   point in the file. Hand-asserted states drifted out of agreement once already,
   which is why they are no longer hand-asserted.
+- **`FootageVerdictTests` scores the recorded clips against what they actually
+  show**, listed in `processor/src/test/resources/thumbwar/clips.tsv`. It is
+  `@Tag("integration")` and skips when the clips are absent, since
+  `server/data/videos` is gitignored. Every parameter it uses is derived by one
+  rule applied blind to all clips (`ClipHarness`): a scoreboard built from
+  per-clip hand-tuned values would measure the tuning, and the whole reason the
+  harness exists is that the verdicts turned out to be decided by the
+  parameters rather than by the footage. P1 is always the leftmost player.
 - `server/TESTING.md` is the longer version of this section.
 
 ---

@@ -232,6 +232,33 @@ has to be placed so the pinned tip stays visible — far enough side-on that the
 pinning thumb does not occlude it. That is a constraint on the footage, not a
 bug to fix in the code, and it is the main thing to get right while recording.
 
+### 2.7 A pin is a shape, not a proximity
+
+The obvious test for a pin is "the tips are close together and low", as one
+distance. It does not work, and the way it fails is instructive.
+
+Euclidean closeness cannot tell **stacked** thumbs from **side-by-side** ones.
+Two thumbs pressed one on top of the other are near each other; two thumbs
+standing straight up beside each other are also near each other. One is a pin
+and the other is a stalemate, and a single distance reads them identically.
+That is why `stalemate.MOV` could be made to declare a winner.
+
+So the test is two separate things:
+
+- **horizontally close** — `|p1x - p2x| <= pinDistance` — the thumbs are in
+  contact;
+- **vertically separated** — `|p1y - p2y| >= leadMargin` — one is on top of the
+  other.
+
+Both, plus both tips below `pinLine`, plus the thumb on top being the current
+leader. The vertical test reuses `leadMargin` deliberately: the gap that counts
+as a lead is exactly the gap that counts as one thumb being over another.
+
+This also gives a pin a way to break that it did not have before. A pinned
+thumb that pushes back up to level, without the hands coming apart, now ends
+the pin — under a plain distance test the tips are still close and the pin
+would run on to a win.
+
 ---
 
 ## 3. Frozen contracts
@@ -272,11 +299,19 @@ java -jar centroidFinder.jar <video> <hexColor> <threshold> [output.csv] \
     [--start=S] [--end=E] \
     [--min-size=N] [--tip-radius=PX] \
     [--pin-line=Y] [--pin-hold=SEC] [--lead-margin=PX] [--pin-distance=PX] \
-    [--color-cue=auto|off]
+    [--color-cue=auto|off] [--color-metric=rgb|chroma]
 ```
 
 The four positional arguments and `--inset`/`--crop`/`--scale` already exist and
 keep working unchanged. Everything from `--seed` onward is new.
+
+`--color-metric` chooses how colour distance is measured. `rgb` is the original
+and the default, so existing commands are unaffected. `chroma` divides
+brightness out and is what makes a hand lit from one side read as one object
+instead of a lit half and a shadowed half — see section 5. **Thresholds are not
+interchangeable between the two**: on the recorded footage chroma wants roughly
+a quarter of the RGB value, so changing the metric means re-picking the
+threshold.
 
 Seeds, `--pin-line` and distances are in **full-frame source coordinates**, like
 `--crop`, so they survive a change to `--scale`.
@@ -487,12 +522,44 @@ a verdict, on at least one real clip.
 ### Wave 4 — Tune
 
 **Together.** This wave is measurement, not construction.
-- [ ] Run every recorded game and compare the verdict against what you saw by eye
+- [x] Run every recorded game and compare the verdict against what you saw by
+      eye — automated as `FootageVerdictTests`, which scores the whole library
+      against `processor/src/test/resources/thumbwar/clips.tsv`
 - [ ] Tune the parameters below and **write the working values into the table**
 - [ ] Note any game the referee gets wrong, and why
 
 **Exit:** the verdict matches your eyes on every recorded game, or the
 exceptions are written down with a reason.
+
+#### What the first pass found
+
+The first run over the eleven recorded clips did not fail in the way a tuning
+pass is supposed to fail. The verdicts were not slightly off; they were **not
+determined by the footage at all**. Sweeping a grid of `leadMargin` ×
+`pinDistance` × `pinLine` over one fixed CSV, the same clip could be made to
+report `NEUTRAL`, a lead, **or** a win. `stalemate.MOV` — two thumbs held level
+and apart for ten seconds — could be made to declare a winner.
+
+Four things came out of that, all now in place:
+
+1. **Tune against a score, not an impression.** `clips.tsv` records what each
+   clip actually shows; `FootageVerdictTests` derives every parameter by one
+   rule applied blind to all eleven and prints a scoreboard. A table built from
+   eleven hand-picked parameter sets measures the picking.
+2. **A colour metric that survives shadow** (`--color-metric=chroma`). See
+   `ChromaticityColorDistance`: in RGB, shadowed skin on this footage is
+   *further* from lit skin than the background wall is, so no threshold
+   separates them and the masks came out with the clasp punched out.
+3. **A length unit measured from the footage** (`LengthScale`). Every distance
+   in the table below was picked on a 568×320 clip and the footage is
+   1080×1920, so they were all about a third of what they should be.
+4. **A pin is a shape, not a proximity.** See 2.7.
+
+**Still open, and worth knowing before tuning further:** `ThumbWarReferee` is
+terminal on the first win, so a clip containing several games can only ever
+report game one. `full_tw_tests.MP4` is exactly that clip. Judging it properly
+needs the referee reset between games, and nothing does that yet — the CSV has
+no notion of where one game ends and the next begins.
 
 ---
 
@@ -526,21 +593,71 @@ The last column gets filled in during wave 4, from footage.
 |---|---|---|---|
 | `minSize` | smallest group that counts; filters noise | 400 | |
 | `tipRadius` | how much of the tip is averaged into the point | 6 | |
+| `colorMetric` | `rgb` or `chroma`; see below | `rgb` | |
 | `pinLine` | y **both** tips must be below for a pin; see below | per clip | |
 | `pinHold` | seconds a pin must hold to win | 3.0 | |
-| `pinDistance` | how close the tips must be to count as a pin | 40 px | |
-| `leadMargin` | y difference before the leader changes | 12 px | |
+| `pinDistance` | max **horizontal** gap between tips for a pin (2.7) | 1.0 × arm | |
+| `leadMargin` | y difference before the leader changes; also the vertical gap that makes a pin a pin (2.7) | 0.15 × arm | |
 | `leadRelease` | y difference below which a lead lapses back to neutral | 6 px | |
-| max tip speed | px **per second** beyond which a tip is rejected (2.4) | 900 | |
+| max tip speed | px **per second** beyond which a tip is rejected (2.4) | 12 × arm | |
 | `missingTolerance` | how long a tip can be absent before state stops advancing | 0.25 s | |
 | `stillSpeed` | px/s below which a thumb counts as stopped, for 2.4.1 matching | 15 | |
 
-The starting values are what the code uses when a flag is omitted
-(`ThumbWarReferee.Config.startingPoint` and `TipTracker.Config.defaults`). They
-are **guesses**, not measurements — they are the numbers the hand-written
-fixture was authored against, which makes them a defensible place to begin and
-nothing more. `ThumbWarApp` prints the set it used on stderr for exactly this
-reason: a verdict is only as good as the numbers behind it.
+The starting values are what the code uses when a flag is omitted. They are
+**guesses**, not measurements. `ThumbWarApp` prints the set it used on stderr
+for exactly this reason: a verdict is only as good as the numbers behind it.
+
+### The distances are not in pixels any more
+
+`leadMargin`, `pinDistance` and max tip speed were all picked on a 568×320
+clip. The recorded footage is 1080×1920, where the same real movement covers
+about three times as many pixels, so every one of them was roughly a third of
+what it should have been — a lead opening on noise, and no jump ever rejected.
+
+Scaling by frame size would fix that one clip and still be wrong for a camera
+held closer or further away. So they are now fractions of a unit measured from
+the footage: **the width of an arm where it crosses the crop border**, which
+`AnchorLocator` already computes, since an anchor is exactly that run of border
+pixels. See `LengthScale`.
+
+| Parameter | Fraction of arm width |
+|---|---|
+| `leadMargin` | 0.15 |
+| `pinDistance` | 1.0 |
+| max tip speed | 12.0 per second |
+
+`ThumbWarApp` measures it by decoding a handful of frames before the run and
+taking the median — the median rather than the mean because an arm half out of
+the crop for one frame gives a wild reading. A flag given explicitly still
+wins, and a clip whose arms cannot be measured falls back to values that
+reproduce the old 568×320 defaults.
+
+### `--color-metric=chroma`, for uneven light
+
+The default RGB metric treats a colour as a point in RGB space, so turning a
+light down moves it a long way. Skin is the worst case. Measured on
+`p1_win.MOV`:
+
+| | RGB distance | chromaticity distance |
+|---|---|---|
+| lit skin | 0 | 0.00 |
+| shadowed clasp | 72 | 0.68 |
+| deep shadow skin | 134 | 4.47 |
+| **wall, in shadow** | **56** | **8.37** |
+| **wall, lit** | **76** | **9.53** |
+
+In RGB, skin spans 0–134 while the wall sits at 56–76 — *inside* that range.
+No threshold separates them, which is why those clips produced fragmented masks
+with the clasp, where the thumbs are, punched out. Dividing brightness out
+leaves skin at 0–4.5 and the wall at 8.4–9.5, roughly a factor of two apart,
+lit and shadowed alike.
+
+It should also help with two players under one threshold, since melanin changes
+how much light skin reflects far more than it changes the proportions — which
+matters because identity must never come from colour (section 1).
+
+Where it is weak: chromaticity is a ratio, so it gets noisy as a pixel
+approaches black. A very dark scene is a reason to prefer the RGB metric.
 
 `missingTolerance` has no flag in the frozen 3.2 contract, so it can only be
 changed in code. If wave 4 needs to tune it, 3.2 has to grow a flag first.
