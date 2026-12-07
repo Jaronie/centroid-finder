@@ -57,6 +57,9 @@ public final class ThumbSplitFollower {
         started = true;
     }
 
+    /** How far in from the edge of last frame's regions a pixel must be to carry over. */
+    private static final int ERODE = 4;
+
     /** Both dots lost for this many frames in a row triggers a whole-frame search. */
     private static final int REACQUIRE_AFTER = 3;
 
@@ -76,6 +79,7 @@ public final class ThumbSplitFollower {
                 x1 = again[0].x(); y1 = again[0].y();
                 x2 = again[1].x(); y2 = again[1].y();
                 lost1 = lost2 = 0;
+                lastSplit = null;               // the hands moved; old regions are stale
             }
         }
 
@@ -86,7 +90,8 @@ public final class ThumbSplitFollower {
         Coordinate seed1 = snap(frame, (int) x1, (int) y1);
         Coordinate seed2 = snap(frame, (int) x2, (int) y2);
         WatershedSplitter.Split split = WatershedSplitter.split(frame, skin,
-                left, top, right - left, bottom - top, seed1, seed2, config.seedRadius());
+                left, top, right - left, bottom - top, seed1, seed2, config.seedRadius(),
+                lastSplit, ERODE);
         lastSplit = split;
 
         Coordinate tip1 = highestNear(split, WatershedSplitter.FIRST, x1, y1, lost1);

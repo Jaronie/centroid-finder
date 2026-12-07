@@ -68,6 +68,26 @@ public final class WatershedSplitter {
     public static Split split(BufferedImage image, RednessShareBinarizer skin,
                               int x0, int y0, int width, int height,
                               Coordinate seedA, Coordinate seedB, int seedRadius) {
+        return split(image, skin, x0, y0, width, height, seedA, seedB, seedRadius, null, 0);
+    }
+
+    /**
+     * @param previous last frame's split, or null. The interior of each
+     *                 player's region in it seeds that player's flood this
+     *                 frame, BEFORE the tip patches. Seeding from the tips
+     *                 alone let a dot that had drifted onto the other thumb
+     *                 claim part of it, and the mistake then fed itself frame
+     *                 after frame: on p1_win the front half of P1's thumb was
+     *                 labelled P2 from 2s on. With last frame's regions as
+     *                 the starting point, each player keeps their own thumb.
+     * @param erode    how far in from the edge of last frame's region a pixel
+     *                 must be to seed. The edge is left free so the boundary
+     *                 can move as the hands move.
+     */
+    public static Split split(BufferedImage image, RednessShareBinarizer skin,
+                              int x0, int y0, int width, int height,
+                              Coordinate seedA, Coordinate seedB, int seedRadius,
+                              Split previous, int erode) {
         x0 = Math.max(0, x0);
         y0 = Math.max(0, y0);
         width = Math.min(width, image.getWidth() - x0);
@@ -92,6 +112,23 @@ public final class WatershedSplitter {
         ArrayDeque<Integer>[] buckets = new ArrayDeque[256];
         for (int b = 0; b < 256; b++) buckets[b] = new ArrayDeque<>();
 
+        if (previous != null) {
+            for (int y = 0; y < height; y++) {
+                for (int x = 0; x < width; x++) {
+                    int i = y * width + x;
+                    if (!isSkin[i]) continue;
+                    int fx = x0 + x, fy = y0 + y;
+                    int label = previous.labelAt(fx, fy);
+                    if (label == NONE) continue;
+                    if (previous.labelAt(fx - erode, fy) != label || previous.labelAt(fx + erode, fy) != label
+                            || previous.labelAt(fx, fy - erode) != label || previous.labelAt(fx, fy + erode) != label) {
+                        continue;                       // near the edge: leave it free to move
+                    }
+                    labels[i] = label;
+                    buckets[0].add(i);
+                }
+            }
+        }
         seedPatch(seedA, seedB, FIRST, seedRadius, x0, y0, width, height, isSkin, labels, buckets);
         seedPatch(seedB, seedA, SECOND, seedRadius, x0, y0, width, height, isSkin, labels, buckets);
 
