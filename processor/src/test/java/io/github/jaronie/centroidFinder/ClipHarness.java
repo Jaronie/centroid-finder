@@ -462,8 +462,15 @@ public final class ClipHarness {
         if (ys.isEmpty()) return new Verdict(null, null);
         Collections.sort(ys);
 
+        // Pin line relative to where the thumbs STARTED, not the median
+        // height: a pin means both tips have come well down from their
+        // starting height. The median put the line through the middle of the
+        // pin itself, so about half the pin frames counted as "not low" and
+        // reset the hold clock.
+        double startY = startHeight(frames);
+        double pinLine = Double.isNaN(startY) ? ys.get(ys.size() / 2) : startY + 0.25 * unit;
         ThumbWarReferee referee = new ThumbWarReferee(new ThumbWarReferee.Config(
-                ys.get(ys.size() / 2), unit, ThumbWarReferee.DEFAULT_PIN_HOLD,
+                pinLine, unit, ThumbWarReferee.DEFAULT_PIN_HOLD,
                 Math.max(2, 0.10 * unit), ThumbWarReferee.DEFAULT_MISSING_TOLERANCE));
 
         for (FrameTips tips : frames) {
@@ -492,11 +499,17 @@ public final class ClipHarness {
         // crop starts at y=718 while the tips sit at y=600. The follower only
         // ever looks in a small box around the last position, so a crop buys
         // nothing and silently throws the thumbs away when it misses.
-        ImageBinarizer binarizer = new DistanceImageBinarizer(
-                new ChromaticityColorDistance(), setup.target(), threshold);
+        // The redness-share band, not distance to one target colour: the band
+        // is what found the starting tips correctly on every clip checked,
+        // while the target-colour mask marked 40% of p2_win as foreground and
+        // missed the thumb tip.
+        ImageBinarizer binarizer = new RednessShareBinarizer();
 
-        double duration = durationOf(video);
-        Coordinate[] tips = initialThumbTips(video, Math.min(1.0, duration * 0.08));
+        // Picked from the first frame and tracking starts on that frame, the
+        // way a user clicks the thumbnail. Picking them later in the clip and
+        // starting tracking at the beginning put the start points where the
+        // thumbs were not.
+        Coordinate[] tips = initialThumbTips(video, 0.0);
         double unit = Math.max(20,
                 Math.hypot(tips[0].x() - tips[1].x(), tips[0].y() - tips[1].y()));
 
@@ -560,5 +573,61 @@ public final class ClipHarness {
                 new Coordinate((int) Math.round(tip.point().x() / extractor.scaleX()),
                         (int) Math.round(tip.point().y() / extractor.scaleY())),
                 tip.source());
+    }
+
+    // ---------------------------------------------------- the watershed path
+
+    /** Decode scale for the split: high enough that the crease between thumbs survives. */
+    public static final double SPLIT_SCALE = 0.7;
+
+    /**
+     * Scores a clip by splitting the touching hands apart each frame and
+     * finding each tip inside its own player's region.
+     */
+    public static Outcome scoreBySplitting(String file) throws Exception {
+        Path video = clip(file);
+        Coordinate[] tips = initialThumbTips(video, 0.0);
+        double unit = Math.max(20,
+                Math.hypot(tips[0].x() - tips[1].x(), tips[0].y() - tips[1].y()));
+
+        Path csv = Files.createTempFile("split-", ".csv");
+        int rowsWritten = 0, both = 0;
+        try (FrameExtractor extractor = new FrameExtractor(video.toString(), SPLIT_SCALE);
+             MultiCentroidCsvWriter writer = new MultiCentroidCsvWriter(csv, false)) {
+            double decodedUnit = unit * extractor.scaleX();
+            ThumbSplitFollower follower = new ThumbSplitFollower(new ThumbSplitFollower.Config(
+                    (int) Math.max(6, decodedUnit * 0.3),
+                    (int) Math.max(20, decodedUnit),
+                    (int) Math.max(4, decodedUnit * 0.25)));
+            follower.start(scaleIn(tips[0], extractor), scaleIn(tips[1], extractor));
+            for (VideoFrame frame : extractor) {
+                if (frame == null || frame.image() == null) continue;
+                FrameTips found = toSourceTips(follower.update(frame.image(), frame.seconds()), extractor);
+                if (!found.p1().isMissing() && !found.p2().isMissing()) both++;
+                writer.write(found, GameState.NEUTRAL);
+                rowsWritten++;
+            }
+        }
+
+        List<String> rows = Files.readAllLines(csv);
+        Files.deleteIfExists(csv);
+        if (rows.isEmpty()) throw new IllegalStateException("no rows written");
+
+        Verdict verdict = judgeWithUnit(rows, unit);
+        return new Outcome(verdict.winner(), verdict.wonAt(),
+                rowsWritten == 0 ? 0 : (double) both / rowsWritten, unit, 0, rows.size());
+    }
+
+    /** Mean tip height over the first rows where both tips were seen. */
+    private static double startHeight(List<FrameTips> frames) {
+        double sum = 0;
+        int n = 0;
+        for (FrameTips tips : frames) {
+            if (tips.p1().isMissing() || tips.p2().isMissing()) continue;
+            sum += tips.p1().point().y() + tips.p2().point().y();
+            n += 2;
+            if (n >= 20) break;
+        }
+        return n == 0 ? Double.NaN : sum / n;
     }
 }

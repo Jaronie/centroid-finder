@@ -53,6 +53,7 @@ public final class ThumbTipFollower {
     private static final class Thumb {
         final String player;
         double x, y;
+        double previousX, previousY;
         double velocityX, velocityY;
         double lastSeconds;
         boolean found;
@@ -94,17 +95,26 @@ public final class ThumbTipFollower {
                     TipResult.missing(Anchor.P1), TipResult.missing(Anchor.P2));
         }
 
-        locate(p1, mask, centre, seconds);
-        locate(p2, mask, centre, seconds);
+        p1.previousX = p1.x; p1.previousY = p1.y;
+        p2.previousX = p2.x; p2.previousY = p2.y;
+        locate(p1, p2, mask, centre, seconds);
+        locate(p2, p1, mask, centre, seconds);
         separate();
 
         return new FrameTips(seconds, report(p1, mask), report(p2, mask));
     }
 
-    private void locate(Thumb thumb, BinaryMask mask, Coordinate centre, double seconds) {
+    private void locate(Thumb thumb, Thumb other, BinaryMask mask, Coordinate centre, double seconds) {
         double dt = Math.max(0, seconds - thumb.lastSeconds);
-        int predictedX = (int) Math.round(thumb.x + thumb.velocityX * dt);
-        int predictedY = (int) Math.round(thumb.y + thumb.velocityY * dt);
+        // Only lead the search while the thumb is being seen. Extrapolating
+        // velocity across a gap sends the box further away every frame the
+        // thumb stays hidden, until it leaves the frame and never comes back.
+        // Search around where it was last seen. Leading the box by velocity
+        // blew up on real footage: two frames 7ms apart gave a velocity of
+        // thousands of pixels a second and threw the box across the frame.
+        // The box is already wide enough for how far a thumb moves per frame.
+        int predictedX = (int) Math.round(thumb.x);
+        int predictedY = (int) Math.round(thumb.y);
 
         // While lost, look further each frame: the thumb kept moving
         // while it was hidden, so it is no longer where it vanished.
@@ -116,10 +126,23 @@ public final class ThumbTipFollower {
             for (int x = predictedX - radius; x <= predictedX + radius; x++) {
                 if (x < 0 || y < 0 || x >= mask.width() || y >= mask.height()) continue;
                 if (!mask.isForeground(x, y)) continue;
-                // Farthest from the middle of the hands: the end of the thumb,
-                // whichever direction it is pointing.
-                long dx = x - centre.x(), dy = y - centre.y();
-                long reach = dx * dx + dy * dy;
+                // Stay on this thumb's side: only pixels nearer to where this
+                // thumb was than to where the other one was. Without this,
+                // whichever thumb is taller wins both boxes when they are
+                // close, and the two points end up on the same thumb.
+                double ownX = x - thumb.previousX, ownY = y - thumb.previousY;
+                double otherX = x - other.previousX, otherY = y - other.previousY;
+                if (ownX * ownX + ownY * ownY > otherX * otherX + otherY * otherY) continue;
+                // The highest point in the box. A pinned thumb is pressed
+                // down onto the other player's knuckles -- lower than before,
+                // but still the top of the shape where it is -- so within its
+                // own small box the highest point is the tip whether it is
+                // raised or pinned. Plain distance from the hands slid down
+                // the forearm on real footage; |dy| either way sank to the
+                // underside of the fists. Ties go to the point nearest the
+                // last position.
+                long reach = (long) (mask.height() - y) * 4096
+                        - (long) Math.abs(x - (int) Math.round(thumb.x));
                 if (reach > best) {
                     best = reach;
                     bestX = x;
@@ -158,11 +181,14 @@ public final class ThumbTipFollower {
         if (Math.hypot(p1.x - p2.x, p1.y - p2.y) >= config.minSeparation()) {
             return;
         }
-        if (p1.y <= p2.y) {           // y grows downward: smaller y is on top
-            p2.found = false;
-        } else {
-            p1.found = false;
-        }
+        Thumb under = p1.y <= p2.y ? p2 : p1;   // y grows downward: smaller y is on top
+        under.found = false;
+        under.lostFrames++;
+        // Put it back where it was. Left on the other thumb it would find that
+        // thumb again next frame, lose the merge again, and never get back to
+        // its own -- which is what happened on p1_win.
+        under.x = under.previousX;
+        under.y = under.previousY;
     }
 
     private static TipResult report(Thumb thumb, BinaryMask mask) {

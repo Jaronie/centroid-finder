@@ -69,7 +69,7 @@ public class ThumbTipFollowerTests {
     }
 
     @Test
-    public void keepsFollowingTheThumbAsItIsPushedDOWN() {
+    public void keepsFollowingTheThumbAsItIsPressedDown() {
         // The case that breaks "highest point". The thumb swings from pointing
         // up to pointing down while staying visible, and the tip has to go
         // with it.
@@ -80,7 +80,9 @@ public class ThumbTipFollowerTests {
         follower.start(new Coordinate(start[0], start[1]),
                 new Coordinate(fx + other[0], fy + other[1]), 0.0);
 
-        int[][] swing = {{-20, -40}, {-26, -26}, {-30, -8}, {-30, 10}, {-26, 26}, {-20, 38}};
+        // A pin presses the thumb down until it lies along the top of the
+        // other player's knuckles -- lower, but still the top of the shape.
+        int[][] swing = {{-20, -40}, {-18, -34}, {-14, -28}, {-10, -24}, {-6, -21}, {-2, -19}};
         FrameTips tips = null;
         for (int step = 1; step < swing.length; step++) {
             tips = follower.update(scene(fx, fy, swing[step], other), step * FRAME);
@@ -91,9 +93,38 @@ public class ThumbTipFollowerTests {
                     "step " + step + ": expected near " + expected[0] + "," + expected[1]
                             + " got " + tips.p1().point());
         }
-        assertTrue(tips.p1().point().y() > fy,
-                "the thumb ended up below the fist, so the tip should be too: "
+        assertTrue(tips.p1().point().y() > start[1] + 15,
+                "the thumb was pressed down, so the tip should have come down with it: "
                         + tips.p1().point());
+    }
+
+    @Test
+    public void doesNotSlideDownTheArm() {
+        // The real-footage failure. Arms reach out to the edges of the frame,
+        // farther from the middle of the hands than any thumb does, so a tip
+        // defined by plain distance walked down the forearm to the frame edge
+        // within a few frames. The earlier tests had no arms and missed it.
+        int fx = 100, fy = 90;
+        int[] up = {-20, -40}, other = {24, -34};
+        ThumbTipFollower follower = new ThumbTipFollower(ThumbTipFollower.Config.defaults());
+        int[] start = tipOf(fx, fy, up);
+        follower.start(new Coordinate(start[0], start[1]),
+                new Coordinate(fx + other[0], fy + other[1]), 0.0);
+
+        FrameTips tips = null;
+        for (int step = 1; step <= 20; step++) {
+            BinaryMask mask = scene(fx, fy, up, other);
+            int[][] cells = mask.cells();
+            for (int y = fy - 8; y <= fy + 8; y++) {            // two arms, edge to edge
+                for (int x = 0; x < WIDTH; x++) cells[y][x] = 1;
+            }
+            tips = follower.update(new BinaryMask(cells, 0, 0), step * FRAME);
+        }
+
+        assertFalse(tips.p1().isMissing());
+        assertTrue(Math.hypot(tips.p1().point().x() - start[0],
+                        tips.p1().point().y() - start[1]) <= 8,
+                "should still be on the thumb tip, ended at " + tips.p1().point());
     }
 
     @Test

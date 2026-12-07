@@ -237,8 +237,17 @@ public final class ThumbWarReferee implements GameReferee {
         // level and clearly apart have escaped, which is how a pin ends
         // without the hands separating.
         boolean pinShape = below && sideBySide && (stacked || collapsed);
+        // Holding a pin needs only half the gap that starting one does, the
+        // same two-threshold rule the lead uses. On real footage the gap
+        // during a pin hovers right around leadMargin, so with one threshold
+        // it dipped under every few frames and each dip reset the hold clock:
+        // p3_wins_p1 was pinning from 0.8s to the end and never won. A clean
+        // escape -- rising above the line, coming apart, levelling right out
+        // -- still drops well below half and ends the pin at once.
+        boolean stillStacked = Math.abs(a.y() - b.y()) >= cfg.leadRelease();
+        boolean holdShape = below && sideBySide && (stillStacked || collapsed);
 
-        if (pinner != Side.NONE && (!pinShape || lead != pinner)) {
+        if (pinner != Side.NONE && (!holdShape || lead != pinner)) {
             pinner = Side.NONE; // pin broken, timer resets
         }
         if (pinner == Side.NONE && lead != Side.NONE && pinShape) {
