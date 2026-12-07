@@ -57,9 +57,27 @@ public final class ThumbSplitFollower {
         started = true;
     }
 
+    /** Both dots lost for this many frames in a row triggers a whole-frame search. */
+    private static final int REACQUIRE_AFTER = 3;
+
     /** Tips come back in the frame's own coordinates. */
     public FrameTips update(BufferedImage frame, double seconds) {
         if (!started) throw new IllegalStateException("start(...) first");
+
+        // When the hands move fast -- dropping into a pin, say -- both dots
+        // can lose them in the same moment and then sit searching empty wall,
+        // because the hands have left the area being searched (p2_win from
+        // 2.6s on). Find them again across the whole frame: the highest point
+        // of the hands on the left is P1, on the right is P2. Using the side
+        // is safe for identity because P1 is always the left player.
+        if (lost1 >= REACQUIRE_AFTER && lost2 >= REACQUIRE_AFTER) {
+            Coordinate[] again = findBothThumbs(frame);
+            if (again != null) {
+                x1 = again[0].x(); y1 = again[0].y();
+                x2 = again[1].x(); y2 = again[1].y();
+                lost1 = lost2 = 0;
+            }
+        }
 
         int pad = config.padding();
         int left = (int) Math.min(x1, x2) - pad, top = (int) Math.min(y1, y2) - pad;
@@ -124,5 +142,72 @@ public final class ThumbSplitFollower {
             }
         }
         return best;
+    }
+
+    /** Sampling step for the whole-frame search: coarse is enough to find a thumb. */
+    private static final int GRID = 3;
+
+    /**
+     * The highest skin point on each side of the hands, over the whole frame,
+     * or null if no hands are visible. Blobs touching the top edge are
+     * ignored: arms come in from the sides and bottom, and the skin-coloured
+     * artwork behind some players reaches the top.
+     */
+    private Coordinate[] findBothThumbs(BufferedImage frame) {
+        int w = frame.getWidth() / GRID, h = frame.getHeight() / GRID;
+        boolean[] on = new boolean[w * h];
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                on[y * w + x] = skin.isSkin(frame.getRGB(x * GRID, y * GRID));
+            }
+        }
+        int[] component = new int[w * h];
+        java.util.List<int[]> sizes = new java.util.ArrayList<>();   // {id, size}
+        int id = 0;
+        java.util.ArrayDeque<Integer> queue = new java.util.ArrayDeque<>();
+        for (int start = 0; start < on.length; start++) {
+            if (!on[start] || component[start] != 0) continue;
+            id++;
+            int size = 0;
+            boolean touchesTop = false;
+            component[start] = id;
+            queue.add(start);
+            while (!queue.isEmpty()) {
+                int i = queue.poll();
+                size++;
+                int x = i % w, y = i / w;
+                if (y == 0) touchesTop = true;
+                if (x > 0 && on[i - 1] && component[i - 1] == 0) { component[i - 1] = id; queue.add(i - 1); }
+                if (x < w - 1 && on[i + 1] && component[i + 1] == 0) { component[i + 1] = id; queue.add(i + 1); }
+                if (y > 0 && on[i - w] && component[i - w] == 0) { component[i - w] = id; queue.add(i - w); }
+                if (y < h - 1 && on[i + w] && component[i + w] == 0) { component[i + w] = id; queue.add(i + w); }
+            }
+            if (!touchesTop) sizes.add(new int[] {id, size});
+        }
+        if (sizes.isEmpty()) return null;
+        sizes.sort((a, b) -> Integer.compare(b[1], a[1]));
+        if (sizes.get(0)[1] < 50) return null;
+        int first = sizes.get(0)[0];
+        int second = sizes.size() > 1 && sizes.get(1)[1] >= sizes.get(0)[1] / 5 ? sizes.get(1)[0] : -1;
+
+        int minX = Integer.MAX_VALUE, maxX = -1;
+        for (int i = 0; i < on.length; i++) {
+            if (component[i] != first && component[i] != second) continue;
+            int x = i % w;
+            minX = Math.min(minX, x);
+            maxX = Math.max(maxX, x);
+        }
+        int middle = (minX + maxX) / 2;
+        int[] left = null, right = null;
+        for (int i = 0; i < on.length; i++) {
+            if (component[i] != first && component[i] != second) continue;
+            int x = i % w, y = i / w;
+            if (x <= middle) { if (left == null || y < left[1]) left = new int[] {x, y}; }
+            else if (right == null || y < right[1]) right = new int[] {x, y};
+        }
+        if (left == null || right == null) return null;
+        return new Coordinate[] {
+                new Coordinate(left[0] * GRID, left[1] * GRID),
+                new Coordinate(right[0] * GRID, right[1] * GRID)};
     }
 }

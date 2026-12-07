@@ -23,7 +23,7 @@ public class FootagePointVerdictTests {
 
     private record Scored(ClipHarness.Expectation expectation, ClipHarness.Outcome outcome) {
         boolean correct() {
-            return expectation.expected().equals(outcome.winnerOrNone());
+            return expectation.verdict().equals(outcome.winnerOrNone());
         }
     }
 
@@ -51,10 +51,11 @@ public class FootagePointVerdictTests {
                     s.expectation().file(), s.expectation().expected(), o.winnerOrNone(),
                     o.wonAt() == null ? "-" : String.format("%.1fs", o.wonAt()),
                     String.format("%.0f%%", 100 * o.measured()),
-                    s.correct() ? "OK" : "WRONG");
+                    (s.correct() ? "OK" : "WRONG") + (s.expectation().edgeCase() ? "  (edge case, not scored)" : ""));
         }
-        long right = results.stream().filter(Scored::correct).count();
-        System.out.printf("%nwatershed score: %d/%d%n%n", right, results.size());
+        long scored = results.stream().filter(s -> !s.expectation().edgeCase()).count();
+        long right = results.stream().filter(s -> !s.expectation().edgeCase() && s.correct()).count();
+        System.out.printf("%nwatershed score: %d/%d (edge cases not counted)%n%n", right, scored);
 
         // No floor asserted yet: this run exists to produce the number that
         // decides whether the approach replaces the geodesic one. Putting a

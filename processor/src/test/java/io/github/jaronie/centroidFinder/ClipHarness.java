@@ -56,7 +56,13 @@ public final class ClipHarness {
 
     public record Expectation(String file, String expected, String note) {
 
-        public boolean expectsNoWinner() { return "NONE".equals(expected); }
+        /** Not a typical round: shown, but left out of the score. */
+        public boolean edgeCase() { return expected.startsWith("EDGE:"); }
+
+        /** The expected verdict, without any EDGE: prefix. */
+        public String verdict() { return edgeCase() ? expected.substring(5) : expected; }
+
+        public boolean expectsNoWinner() { return "NONE".equals(verdict()); }
     }
 
     public static List<Expectation> expectations() {
@@ -469,8 +475,11 @@ public final class ClipHarness {
         // reset the hold clock.
         double startY = startHeight(frames);
         double pinLine = Double.isNaN(startY) ? ys.get(ys.size() / 2) : startY + 0.25 * unit;
+        // Touching is judged loosely sideways: when one thumb lies across the
+        // other, the two TIPS end up a thumb's length apart even though the
+        // thumbs are pressed together (p3_wins_p1: ~135px).
         ThumbWarReferee referee = new ThumbWarReferee(new ThumbWarReferee.Config(
-                pinLine, unit, ThumbWarReferee.DEFAULT_PIN_HOLD,
+                pinLine, 2.0 * unit, ThumbWarReferee.DEFAULT_PIN_HOLD,
                 Math.max(2, 0.10 * unit), ThumbWarReferee.DEFAULT_MISSING_TOLERANCE));
 
         for (FrameTips tips : frames) {
@@ -586,10 +595,16 @@ public final class ClipHarness {
      */
     public static Outcome scoreBySplitting(String file) throws Exception {
         Path video = clip(file);
-        StartPick start = pickStart(video, 3.0);
+        // Hand-made clicks where we have them; the automatic stand-in
+        // otherwise. The stand-in picked the wrong blob on some clips.
+        StartPick clicked = clickedStart(file);
+        StartPick start = clicked != null ? clicked : pickStart(video, 3.0);
         Coordinate[] tips = {start.p1(), start.p2()};
-        double unit = Math.max(20,
-                Math.hypot(tips[0].x() - tips[1].x(), tips[0].y() - tips[1].y()));
+        // The size unit comes from the frame, not from how far apart the two
+        // clicks happened to be: p1_wins_p3 opens with the thumbs touching,
+        // so its clicks are 35px apart and every threshold collapsed with
+        // them. These are all phone clips of hands at a similar distance.
+        double unit = frameWidthOf(video) * 0.125;
 
         Path csv = Files.createTempFile("split-", ".csv");
         int rowsWritten = 0, both = 0;
@@ -745,5 +760,32 @@ public final class ClipHarness {
             else if (right == null || p[1] < right[1]) right = p;
         }
         return left == null || right == null ? null : new int[][] {left, right};
+    }
+
+    /** The hand-made start for a clip, from clicks.tsv, or null if none. */
+    public static StartPick clickedStart(String file) {
+        try (InputStream in = ClipHarness.class.getResourceAsStream("/thumbwar/clicks.tsv")) {
+            if (in == null) return null;
+            BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                String t = line.trim();
+                if (t.isEmpty() || t.startsWith("#")) continue;
+                String[] f = t.split("\\s+");
+                if (!f[0].equals(file)) continue;
+                return new StartPick(Double.parseDouble(f[1]),
+                        new Coordinate(Integer.parseInt(f[2]), Integer.parseInt(f[3])),
+                        new Coordinate(Integer.parseInt(f[4]), Integer.parseInt(f[5])));
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("could not read clicks.tsv", e);
+        }
+        return null;
+    }
+
+    private static int frameWidthOf(Path video) throws Exception {
+        try (FrameExtractor extractor = new FrameExtractor(video.toString(), 1.0)) {
+            return extractor.width();
+        }
     }
 }

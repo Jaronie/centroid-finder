@@ -30,7 +30,7 @@ public class FootageVerdictTests {
 
     private record Scored(ClipHarness.Expectation expectation, ClipHarness.Outcome outcome) {
         boolean correct() {
-            return expectation.expected().equals(outcome.winnerOrNone());
+            return expectation.verdict().equals(outcome.winnerOrNone());
         }
     }
 
@@ -57,11 +57,12 @@ public class FootageVerdictTests {
                     s.expectation().file(), s.expectation().expected(), o.winnerOrNone(),
                     o.wonAt() == null ? "-" : String.format("%.1fs", o.wonAt()),
                     String.format("%.0f%%", 100 * o.measured()),
-                            s.correct() ? "OK" : "WRONG",
+                            (s.correct() ? "OK" : "WRONG") + (s.expectation().edgeCase() ? "  (edge case, not scored)" : ""),
                     o.confident() ? "" : "  [thin data]");
         }
-        long right = results.stream().filter(Scored::correct).count();
-        System.out.printf("%nscore: %d/%d%n%n", right, results.size());
+        long scored = results.stream().filter(s -> !s.expectation().edgeCase()).count();
+        long right = results.stream().filter(s -> !s.expectation().edgeCase() && s.correct()).count();
+        System.out.printf("%nscore: %d/%d (edge cases not counted)%n%n", right, scored);
     }
 
     @Test

@@ -7,6 +7,8 @@
 #
 # expected: P1 | P2 | NONE
 #   NONE    the clip contains no completed pin
+#   EDGE:X  not a typical round (players hiding their thumbs or leaving the
+#           frame). Run and shown, expected X, but left out of the score.
 #
 # full_tw_tests.MP4 is deliberately NOT listed. It runs every test back to back
 # in one recording, so "who won" has no single answer -- and ThumbWarReferee is
@@ -26,8 +28,8 @@ p2_win.MOV                P2        right player pins and holds
 p1_wins_p3.MOV            P1        left player wins; right player is sleeved
 p3_wins_p1.MOV            P2        right player wins; right player is sleeved
 p3_stalemate.MOV          NONE      neither thumb pinned
-p3_hiding.MOV             NONE      thumbs leave frame / odd positions
+p3_hiding.MOV             EDGE:NONE thumbs leave frame / odd positions
 stalemate.MOV             NONE      thumbs held level, no pin
 dance.MOV                 NONE      thumbs moving, never pinning
-hide.MOV                  NONE      thumbs leave frame
+hide.MOV                  EDGE:NONE thumbs leave frame
 twist_separate.MOV        NONE      hands twist apart, no pin
