@@ -74,7 +74,34 @@ public final class MultiTargetPipeline {
      * @param framesWithoutTips frames where no tip could be measured, whether
      *                          reported as PREDICTED or MISSING
      */
-    public record Summary(int frames, int invalidFrames, int framesWithoutTips) {}
+    public record Summary(int frames, int invalidFrames, int framesWithoutTips,
+                          int framesWithBothTips) {
+
+        /**
+         * The share of written rows in which BOTH tips were actually measured,
+         * rather than predicted from momentum or missing outright.
+         *
+         * <p>This is the number that says whether a verdict means anything. The
+         * referee cannot tell a coasted position from a measured one, so on a
+         * clip where the mask keeps breaking it will still produce a confident
+         * -- and arbitrary -- answer. Section 2.6 of the guide is the reason
+         * this happens at all.
+         */
+        public double measuredFraction() {
+            int written = frames - invalidFrames;
+            return written <= 0 ? 0.0 : (double) framesWithBothTips / written;
+        }
+    }
+
+    /**
+     * Below this share of measured frames, a verdict is not worth reporting.
+     *
+     * <p>Not tuned, and deliberately low: it is a floor for obvious nonsense,
+     * not a quality bar. On the wave 4 footage the worst clip measured both
+     * tips in about a fifth of its frames, which is firmly in the "the answer
+     * came from the parameters, not the video" range.
+     */
+    public static final double MINIMUM_MEASURED_FRACTION = 0.5;
 
     private final ImageBinarizer binarizer;
     private final Setup setup;
@@ -110,6 +137,7 @@ public final class MultiTargetPipeline {
         int total = 0;
         int invalid = 0;
         int withoutTips = 0;
+        bothTips = 0;
         AnchorLocator.Anchors lastAnchors = null;
 
         for (VideoFrame frame : frames) {
@@ -178,7 +206,7 @@ public final class MultiTargetPipeline {
             writeRow(tracker.update(frame.seconds(), tips, separate));
         }
 
-        return new Summary(total, invalid, withoutTips);
+        return new Summary(total, invalid, withoutTips, bothTips);
     }
 
     /**
@@ -217,9 +245,20 @@ public final class MultiTargetPipeline {
         }
     }
 
+    /** Rows in which both tips came from a measurement, not a prediction. */
+    private int bothTips = 0;
+
     private void writeRow(FrameTips tips) throws IOException {
         FrameTips reported = setup.isScaled() ? toSourceCoordinates(tips) : tips;
+        if (isMeasured(reported.p1()) && isMeasured(reported.p2())) {
+            bothTips++;
+        }
         csv.write(reported, referee.judge(reported));
+    }
+
+    /** SPLIT and MERGED came off this frame; PREDICTED and MISSING did not. */
+    private static boolean isMeasured(TipResult tip) {
+        return tip.source() == TipSource.SPLIT || tip.source() == TipSource.MERGED;
     }
 
     /**

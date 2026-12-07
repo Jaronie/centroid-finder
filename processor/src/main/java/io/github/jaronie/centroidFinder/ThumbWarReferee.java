@@ -14,7 +14,10 @@ public final class ThumbWarReferee implements GameReferee {
     /**
      * @param pinLine          y below which a pin can be declared (full-frame px).
      *                         Use Double.POSITIVE_INFINITY for "no pin line": no pin can start.
-     * @param pinDistance      max distance between the tips for a pin
+     * @param pinDistance      max HORIZONTAL gap between the tips for a pin;
+     *                         vertical stacking is tested separately, against
+     *                         leadMargin, so that thumbs side by side at the
+     *                         same height are not mistaken for a pin
      * @param pinHoldSeconds   how long a pin must hold to win
      * @param leadMargin       y gap at which a lead OPENS; it is kept until the gap
      *                         falls below half of this, so a near-tie cannot flicker
@@ -121,12 +124,21 @@ public final class ThumbWarReferee implements GameReferee {
         updateLead(b.y() - a.y()); // positive: P1 is higher
 
         boolean below = a.y() > cfg.pinLine() && b.y() > cfg.pinLine();
-        boolean close = Math.hypot(a.x() - b.x(), a.y() - b.y()) <= cfg.pinDistance();
+        // A pin is one thumb STACKED ON another, so it is tested as two
+        // separate things. Plain euclidean closeness cannot tell a pin from a
+        // stalemate: thumbs held side by side at the same height are just as
+        // "near" as thumbs pressed one on top of the other, and on the wave 4
+        // footage that let a clip of two thumbs standing straight up be
+        // declared a win. Horizontal closeness says the thumbs are in contact;
+        // vertical separation says one is on top of the other.
+        boolean sideBySide = Math.abs(a.x() - b.x()) <= cfg.pinDistance();
+        boolean stacked = Math.abs(a.y() - b.y()) >= cfg.leadMargin();
 
-        if (pinner != Side.NONE && (!(below && close) || lead != pinner)) {
+        boolean pinShape = below && sideBySide && stacked;
+        if (pinner != Side.NONE && (!pinShape || lead != pinner)) {
             pinner = Side.NONE; // pin broken, timer resets
         }
-        if (pinner == Side.NONE && lead != Side.NONE && below && close) {
+        if (pinner == Side.NONE && lead != Side.NONE && pinShape) {
             pinner = lead;
             pinStart = t;
         }

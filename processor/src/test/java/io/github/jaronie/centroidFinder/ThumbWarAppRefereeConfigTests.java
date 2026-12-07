@@ -51,12 +51,37 @@ public class ThumbWarAppRefereeConfigTests {
         ThumbWarReferee.Config config =
                 ThumbWarApp.refereeConfig(options("--pin-line=145"), setup(1.0, 1.0), 1.0);
 
-        assertEquals(ThumbWarReferee.DEFAULT_PIN_DISTANCE, config.pinDistance());
+        LengthScale fallback = LengthScale.fallback();
+        assertEquals(fallback.pinDistance(), config.pinDistance());
+        assertEquals(fallback.leadMargin(), config.leadMargin());
         assertEquals(ThumbWarReferee.DEFAULT_PIN_HOLD, config.pinHoldSeconds());
-        assertEquals(ThumbWarReferee.DEFAULT_LEAD_MARGIN, config.leadMargin());
         assertEquals(ThumbWarReferee.DEFAULT_MISSING_TOLERANCE, config.missingTolerance());
         assertNotEquals(0.0, config.pinDistance());
         assertNotEquals(0.0, config.pinHoldSeconds());
+    }
+
+    @Test
+    public void theDistanceThresholdsFollowTheMeasuredArmWidth() {
+        // The point of LengthScale: the same clip shot closer, or at a higher
+        // resolution, must not need different numbers typed in.
+        ThumbWarReferee.Config small = ThumbWarApp.refereeConfig(
+                options("--pin-line=145"), setup(1.0, 1.0), 1.0, new LengthScale(60));
+        ThumbWarReferee.Config large = ThumbWarApp.refereeConfig(
+                options("--pin-line=145"), setup(1.0, 1.0), 1.0, new LengthScale(180));
+
+        assertEquals(3.0, large.pinDistance() / small.pinDistance(), 1e-9,
+                "three times the arm should mean three times the contact distance");
+        assertEquals(3.0, large.leadMargin() / small.leadMargin(), 1e-9);
+    }
+
+    @Test
+    public void anExplicitFlagStillBeatsTheMeasuredScale() {
+        ThumbWarReferee.Config config = ThumbWarApp.refereeConfig(
+                options("--pin-line=145", "--pin-distance=33", "--lead-margin=20"),
+                setup(1.0, 1.0), 1.0, new LengthScale(400));
+
+        assertEquals(33, config.pinDistance());
+        assertEquals(20, config.leadMargin());
     }
 
     @Test

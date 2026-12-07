@@ -1,7 +1,10 @@
 package io.github.jaronie.centroidFinder;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
+import java.util.List;
 
 /**
  * The two-thumb CLI: tracks both thumb tips through a video and writes the
@@ -74,24 +77,51 @@ public class ThumbWarApp {
 
     private static void runWholeClip(ThumbWarOptions options, FrameExtractor extractor,
                                      MultiTargetPipeline.Setup setup) throws Exception {
-        ThumbWarReferee.Config refereeConfig = refereeConfig(options, setup, extractor.scaleY());
+        LengthScale scale = measureScale(options, setup);
+        ThumbWarReferee.Config refereeConfig =
+                refereeConfig(options, setup, extractor.scaleY(), scale);
         reportReferee(options, refereeConfig);
 
         try (MultiCentroidCsvWriter csv = new MultiCentroidCsvWriter(Path.of(options.outputCsv()), true)) {
             MultiTargetPipeline pipeline = new MultiTargetPipeline(
                     binarizer(options), setup, new AnchorLocator(),
                     new ThumbTipFinder(options.tipRadius()),
-                    new TipTracker(trackerConfig(extractor)),
+                    new TipTracker(trackerConfig(extractor, scale)),
                     new FrameValidator(extractor.width(), extractor.height()),
                     new ThumbWarReferee(refereeConfig), csv);
 
             MultiTargetPipeline.Summary summary = pipeline.run(
                     new FrameRange(extractor, options.start(), options.end()));
 
-            System.out.printf("Done: %d frames, %d invalid, %d without tips. Saved %s%n",
+            System.out.printf("Done: %d frames, %d invalid, %d without tips, "
+                            + "both tips measured on %.0f%% of rows. Saved %s%n",
                     summary.frames(), summary.invalidFrames(), summary.framesWithoutTips(),
-                    options.outputCsv());
+                    100 * summary.measuredFraction(), options.outputCsv());
+            reportConfidence(summary);
         }
+    }
+
+    /**
+     * Says so when the verdict rests on too little measurement.
+     *
+     * <p>The referee cannot tell a coasted position from a measured one, so on
+     * a clip where the mask keeps breaking it still produces a confident
+     * answer -- one decided by the parameters rather than by the video. The
+     * CSV is still written, because the positions are what tuning works from;
+     * what is withdrawn is any claim that the state column means something.
+     */
+    private static void reportConfidence(MultiTargetPipeline.Summary summary) {
+        double measured = summary.measuredFraction();
+        if (measured >= MultiTargetPipeline.MINIMUM_MEASURED_FRACTION) {
+            return;
+        }
+        System.err.printf(
+                "Both tips were measured on only %.0f%% of rows, below the %.0f%% floor, so the "
+                + "state column is NOT a reliable verdict on this clip: most of it was filled in "
+                + "from momentum rather than seen. Treat the positions as usable and the verdict "
+                + "as not established. Usually the mask: check the target colour, the threshold, "
+                + "and whether --color-metric=chroma helps on uneven light.%n",
+                100 * measured, 100 * MultiTargetPipeline.MINIMUM_MEASURED_FRACTION);
     }
 
     // ---------------------------------------------------------- preview mode
@@ -145,7 +175,7 @@ public class ThumbWarApp {
     // ------------------------------------------------------------- the parts
 
     private static ImageBinarizer binarizer(ThumbWarOptions options) {
-        return new DistanceImageBinarizer(new EuclideanColorDistance(),
+        return new DistanceImageBinarizer(options.colorMetric().finder(),
                 options.targetColor(), options.threshold());
     }
 
@@ -156,10 +186,12 @@ public class ThumbWarApp {
      * every real movement is half as many pixels, so an unconverted limit would
      * be twice as permissive and the jump rejection would stop rejecting.
      */
-    private static TipTracker.Config trackerConfig(FrameExtractor extractor) {
+    private static TipTracker.Config trackerConfig(FrameExtractor extractor, LengthScale scale) {
         TipTracker.Config defaults = TipTracker.Config.defaults();
-        double scale = Math.min(extractor.scaleX(), extractor.scaleY());
-        return new TipTracker.Config(defaults.maxSpeed() * scale,
+        double decode = Math.min(extractor.scaleX(), extractor.scaleY());
+        // maxSpeed is measured against the DECODED frame, since that is where
+        // the tracker sees movement, so the source-pixel unit is converted back.
+        return new TipTracker.Config(scale.maxSpeed() * decode,
                 defaults.missingTolerance(), defaults.velocitySmoothing());
     }
 
@@ -175,15 +207,73 @@ public class ThumbWarApp {
     static ThumbWarReferee.Config refereeConfig(ThumbWarOptions options,
                                                 MultiTargetPipeline.Setup setup,
                                                 double scaleY) {
+        return refereeConfig(options, setup, scaleY, LengthScale.fallback());
+    }
+
+    /**
+     * @param scale the measured length unit, already in source pixels
+     */
+    static ThumbWarReferee.Config refereeConfig(ThumbWarOptions options,
+                                                MultiTargetPipeline.Setup setup,
+                                                double scaleY,
+                                                LengthScale scale) {
         ThumbWarOptions.RefereeOptions given = options.referee();
-        ThumbWarReferee.Config defaults =
-                ThumbWarReferee.Config.startingPoint(defaultPinLine(setup, scaleY));
         return new ThumbWarReferee.Config(
-                given.pinLine() != null ? given.pinLine() : defaults.pinLine(),
-                given.pinDistance() != null ? given.pinDistance() : defaults.pinDistance(),
-                given.pinHold() != null ? given.pinHold() : defaults.pinHoldSeconds(),
-                given.leadMargin() != null ? given.leadMargin() : defaults.leadMargin(),
-                defaults.missingTolerance());
+                given.pinLine() != null ? given.pinLine() : defaultPinLine(setup, scaleY),
+                given.pinDistance() != null ? given.pinDistance() : scale.pinDistance(),
+                given.pinHold() != null ? given.pinHold() : ThumbWarReferee.DEFAULT_PIN_HOLD,
+                given.leadMargin() != null ? given.leadMargin() : scale.leadMargin(),
+                ThumbWarReferee.DEFAULT_MISSING_TOLERANCE);
+    }
+
+    /**
+     * Measures the length unit from the first frames in which both arms can be
+     * found, by opening the clip a second time.
+     *
+     * <p>A second decode is the price of knowing how big the hands are before
+     * the thresholds that depend on it are chosen. It is bounded to a handful
+     * of usable frames, against a full pass of hundreds or thousands, and
+     * {@link FrameExtractor} is single-use so the main run cannot share it.
+     *
+     * <p>The median is taken rather than the mean: an arm half out of the crop
+     * for one frame produces a wild reading, and one such frame would drag an
+     * average well off.
+     */
+    private static LengthScale measureScale(ThumbWarOptions options,
+                                            MultiTargetPipeline.Setup setup) {
+        final int wanted = 9;
+        final int giveUpAfter = 240;
+        List<Double> widths = new ArrayList<>();
+
+        try (FrameExtractor extractor = new FrameExtractor(options.video(), options.scale())) {
+            AnchorLocator locator = new AnchorLocator();
+            ImageBinarizer binarizer = binarizer(options);
+            int looked = 0;
+            for (VideoFrame frame : extractor) {
+                if (++looked > giveUpAfter || widths.size() >= wanted) break;
+                if (frame == null || frame.image() == null) continue;
+                try {
+                    BinaryMask mask = BinaryMask.from(frame.image(), binarizer,
+                            setup.cropX(), setup.cropY(), setup.cropWidth(), setup.cropHeight());
+                    AnchorLocator.Anchors anchors =
+                            locator.locate(mask, setup.p1Seed(), setup.p2Seed());
+                    widths.add(LengthScale.of(anchors).armWidth());
+                } catch (RuntimeException ignored) {
+                    // No anchors in this frame; that is normal early in a clip.
+                }
+            }
+        } catch (Exception e) {
+            return LengthScale.fallback();
+        }
+
+        if (widths.isEmpty()) {
+            System.err.println("Could not measure the arms in the first " + giveUpAfter
+                    + " frames, so distance thresholds fall back to defaults that assume a "
+                    + "568x320 clip. If the verdict looks wrong, check the crop and seeds.");
+            return LengthScale.fallback();
+        }
+        Collections.sort(widths);
+        return new LengthScale(widths.get(widths.size() / 2)).toSourcePixels(options.scale());
     }
 
     /**
