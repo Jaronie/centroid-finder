@@ -383,7 +383,7 @@ public final class ClipHarness {
         }
         if (frame == null) throw new IllegalStateException("no frame at " + at + "s");
 
-        List<int[]> blob = largestSkinComponent(frame);
+        List<int[]> blob = handBlob(frame);
         if (blob.size() < 100) throw new IllegalStateException("no hand blob to click on");
 
         int minX = Integer.MAX_VALUE, maxX = 0;
@@ -586,7 +586,8 @@ public final class ClipHarness {
      */
     public static Outcome scoreBySplitting(String file) throws Exception {
         Path video = clip(file);
-        Coordinate[] tips = initialThumbTips(video, 0.0);
+        StartPick start = pickStart(video, 3.0);
+        Coordinate[] tips = {start.p1(), start.p2()};
         double unit = Math.max(20,
                 Math.hypot(tips[0].x() - tips[1].x(), tips[0].y() - tips[1].y()));
 
@@ -602,6 +603,8 @@ public final class ClipHarness {
             follower.start(scaleIn(tips[0], extractor), scaleIn(tips[1], extractor));
             for (VideoFrame frame : extractor) {
                 if (frame == null || frame.image() == null) continue;
+                // Nothing is known before the moment the thumbs were picked.
+                if (frame.seconds() + 1e-6 < start.seconds()) continue;
                 FrameTips found = toSourceTips(follower.update(frame.image(), frame.seconds()), extractor);
                 if (!found.p1().isMissing() && !found.p2().isMissing()) both++;
                 writer.write(found, GameState.NEUTRAL);
@@ -629,5 +632,118 @@ public final class ClipHarness {
             if (n >= 20) break;
         }
         return n == 0 ? Double.NaN : sum / n;
+    }
+
+    /**
+     * The hands, as one set of pixels: the two biggest skin-coloured blobs that
+     * do NOT touch the top of the frame.
+     *
+     * <p>Taking just the single biggest blob picked the orange artwork above
+     * the players on p1_wins_p3 -- every "click" landed at y=0 and the run
+     * tracked the picture frame. Arms come in from the sides and the bottom,
+     * never from the top, so anything touching the top edge is not a hand.
+     * Two blobs rather than one because at the start of a game the hands are
+     * often still apart.
+     */
+    private static List<int[]> handBlob(BufferedImage image) {
+        List<List<int[]>> all = skinComponents(image);
+        all.removeIf(c -> c.stream().anyMatch(p -> p[1] < GRID));
+        all.sort((a, b) -> Integer.compare(b.size(), a.size()));
+        List<int[]> out = new ArrayList<>();
+        if (all.isEmpty()) return out;
+        out.addAll(all.get(0));
+        if (all.size() > 1 && all.get(1).size() >= all.get(0).size() / 5) out.addAll(all.get(1));
+        return out;
+    }
+
+    /** Every connected run of skin-coloured cells, as pixel lists. */
+    private static List<List<int[]>> skinComponents(BufferedImage image) {
+        int width = image.getWidth(), height = image.getHeight();
+        int gw = width / GRID, gh = height / GRID;
+        boolean[][] skin = new boolean[gh][gw];
+        for (int gy = 0; gy < gh; gy++) {
+            for (int gx = 0; gx < gw; gx++) {
+                int rgb = image.getRGB(gx * GRID, gy * GRID);
+                int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+                int sum = r + g + b;
+                double share = sum == 0 ? 0 : (double) r / sum;
+                skin[gy][gx] = sum > 90 && r > g && g > b
+                        && share > RED_SHARE_LO && share < RED_SHARE_HI;
+            }
+        }
+        boolean[][] seen = new boolean[gh][gw];
+        List<List<int[]>> out = new ArrayList<>();
+        for (int sy = 0; sy < gh; sy++) {
+            for (int sx = 0; sx < gw; sx++) {
+                if (!skin[sy][sx] || seen[sy][sx]) continue;
+                List<int[]> component = new ArrayList<>();
+                Deque<int[]> queue = new ArrayDeque<>();
+                queue.add(new int[] {sx, sy});
+                seen[sy][sx] = true;
+                while (!queue.isEmpty()) {
+                    int[] cell = queue.poll();
+                    component.add(new int[] {cell[0] * GRID, cell[1] * GRID});
+                    for (int[] d : new int[][] {{1,0},{-1,0},{0,1},{0,-1}}) {
+                        int nx = cell[0] + d[0], ny = cell[1] + d[1];
+                        if (nx >= 0 && nx < gw && ny >= 0 && ny < gh && skin[ny][nx] && !seen[ny][nx]) {
+                            seen[ny][nx] = true;
+                            queue.add(new int[] {nx, ny});
+                        }
+                    }
+                }
+                out.add(component);
+            }
+        }
+        return out;
+    }
+
+    /** Where to start tracking: a moment and the two tips at that moment. */
+    public record StartPick(double seconds, Coordinate p1, Coordinate p2) {}
+
+    /**
+     * Picks the start the way a person would: a frame in the first few seconds
+     * where both thumbs are up and clearly apart, then the top of each.
+     *
+     * <p>Clicking on frame 0 regardless failed on p1_wins_p3, where the game
+     * opens with the thumbs touching tip to tip -- both "clicks" landed almost
+     * on the same point and both dots ended up on one thumb.
+     */
+    public static StartPick pickStart(Path video, double searchSeconds) throws Exception {
+        StartPick best = null;
+        double bestGap = -1;
+        try (FrameExtractor extractor = new FrameExtractor(video.toString(), DECODE_SCALE)) {
+            int index = 0;
+            for (VideoFrame frame : extractor) {
+                if (frame == null || frame.image() == null) continue;
+                if (frame.seconds() > searchSeconds) break;
+                if (index++ % 5 != 0) continue;
+                List<int[]> blob = handBlob(frame.image());
+                if (blob.size() < 100) continue;
+                int[][] tips = leftAndRightTops(blob);
+                if (tips == null) continue;
+                double gap = Math.abs(tips[1][0] - tips[0][0]);
+                if (gap > bestGap) {
+                    bestGap = gap;
+                    best = new StartPick(frame.seconds(),
+                            new Coordinate((int) (tips[0][0] / DECODE_SCALE), (int) (tips[0][1] / DECODE_SCALE)),
+                            new Coordinate((int) (tips[1][0] / DECODE_SCALE), (int) (tips[1][1] / DECODE_SCALE)));
+                }
+            }
+        }
+        if (best == null) throw new IllegalStateException("no frame with two thumbs to click on");
+        return best;
+    }
+
+    /** The topmost point on each side of the blob's horizontal middle. */
+    private static int[][] leftAndRightTops(List<int[]> blob) {
+        int minX = Integer.MAX_VALUE, maxX = 0;
+        for (int[] p : blob) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); }
+        int middle = (minX + maxX) / 2;
+        int[] left = null, right = null;
+        for (int[] p : blob) {
+            if (p[0] <= middle) { if (left == null || p[1] < left[1]) left = p; }
+            else if (right == null || p[1] < right[1]) right = p;
+        }
+        return left == null || right == null ? null : new int[][] {left, right};
     }
 }
