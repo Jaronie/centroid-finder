@@ -103,8 +103,19 @@ public final class HandSplitFollower {
                 LOOSE_REACH_OFF ? 0 : Math.max(3, pad * 8 / 100));
         lastSplit = split;
 
-        Coordinate tip1 = hand1 == null ? null : highestNear(split, WatershedSplitter.FIRST, lastTip1, pad);
-        Coordinate tip2 = hand2 == null ? null : highestNear(split, WatershedSplitter.SECOND, lastTip2, pad);
+        // The tip is the thumb itself: the point of the player's region
+        // farthest from their hand, measured through the region, among the
+        // points above the hand. The highest point of the region was the
+        // pinned player's KNUCKLE whenever their thumb was pressed under the
+        // other one -- nearly as high as a raised thumb, so a pinned thumb
+        // never looked down (p1_wins_p3). The shadow fill now keeps the thumb
+        // joined to the hand, which is what made this jumpy before.
+        Coordinate tip1 = hand1 == null ? null : (FARTHEST_TIP
+                ? thumbTip(split, WatershedSplitter.FIRST, hand1)
+                : highestNear(split, WatershedSplitter.FIRST, lastTip1, pad));
+        Coordinate tip2 = hand2 == null ? null : (FARTHEST_TIP
+                ? thumbTip(split, WatershedSplitter.SECOND, hand2)
+                : highestNear(split, WatershedSplitter.SECOND, lastTip2, pad));
         if (tip1 != null) lastTip1 = tip1;
         if (tip2 != null) lastTip2 = tip2;
 
@@ -187,6 +198,9 @@ public final class HandSplitFollower {
      */
     /** Switch for comparing runs with and without the loose-skin fill. */
     static boolean LOOSE_REACH_OFF = Boolean.parseBoolean(System.getProperty("thumbwar.noLoose", "false"));
+
+    /** Tip = farthest along the hand (true) or highest point near the last tip (false). */
+    static boolean FARTHEST_TIP = Boolean.parseBoolean(System.getProperty("thumbwar.farthestTip", "false"));
 
     static boolean LOSER_ONLY = Boolean.parseBoolean(System.getProperty("thumbwar.loserOnly", "false"));
     /** Who is on top while both thumbs are down: 0 undecided, 1 P1, 2 P2. */
