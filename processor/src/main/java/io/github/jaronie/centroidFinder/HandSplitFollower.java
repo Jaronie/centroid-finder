@@ -99,7 +99,8 @@ public final class HandSplitFollower {
                 // higher than the hand click (p2_win from 5.8s, where P1's arm
                 // went unseeded and P2's region took P1's whole hand), but the
                 // artwork above the players is much higher than that.
-                (int) (Math.min(hand1Y, hand2Y) - pad * 1.5));
+                (int) (Math.min(hand1Y, hand2Y) - pad * 1.5),
+                LOOSE_REACH_OFF ? 0 : Math.max(3, pad * 8 / 100));
         lastSplit = split;
 
         Coordinate tip1 = hand1 == null ? null : highestNear(split, WatershedSplitter.FIRST, lastTip1, pad);
@@ -162,6 +163,9 @@ public final class HandSplitFollower {
      * is higher. A pinner pressing at an angle hardly lowers its own thumb
      * (p1_wins_p3: P1 at ~200px above its hand against ~300 raised).
      */
+    /** Switch for comparing runs with and without the loose-skin fill. */
+    static boolean LOOSE_REACH_OFF = Boolean.parseBoolean(System.getProperty("thumbwar.noLoose", "false"));
+
     static boolean LOSER_ONLY = Boolean.parseBoolean(System.getProperty("thumbwar.loserOnly", "false"));
     /** Who is on top while both thumbs are down: 0 undecided, 1 P1, 2 P2. */
     private int onTop;

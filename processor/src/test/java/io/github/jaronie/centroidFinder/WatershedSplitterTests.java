@@ -179,4 +179,74 @@ public class WatershedSplitterTests {
         assertFalse(tips.p1().isMissing());
         assertFalse(tips.p2().isMissing());
     }
+
+    // ------------------------------------------------- loose skin guardrails
+
+    private static final Color SHADOW_SKIN = new Color(110, 70, 72);   // blue >= green: fails the strict test
+    private static final Color REDDISH_WALL = new Color(160, 110, 115); // passes only the loose test (blue > green)
+    private static final Color PICTURE = new Color(210, 110, 70);       // the orange artwork
+
+    private static BufferedImage handWithShadow() {
+        BufferedImage image = new BufferedImage(200, 160, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        g.setColor(WALL);
+        g.fillRect(0, 0, 200, 160);
+        g.setColor(SKIN);
+        g.fillRect(20, 60, 100, 80);               // a hand
+        g.setColor(SHADOW_SKIN);
+        g.fillRect(60, 90, 10, 10);                // a shadow patch inside it
+        g.setColor(REDDISH_WALL);
+        g.fillRect(120, 60, 60, 80);               // wall-ish area right against the hand
+        g.setColor(PICTURE);
+        g.fillRect(140, 0, 50, 40);                // the picture, apart from the hand
+        g.dispose();
+        return image;
+    }
+
+    @Test
+    public void theStrictTestDropsShadowedSkin() {
+        assertFalse(new RednessShareBinarizer().isSkin(REDDISH_WALL.getRGB() & 0xFFFFFF),
+                "test setup: the wall-ish colour must fail the strict test");
+        assertTrue(new RednessShareBinarizer().isLooseSkin(REDDISH_WALL.getRGB() & 0xFFFFFF),
+                "test setup: and pass the loose one, or this does not test the reach");
+        assertFalse(new RednessShareBinarizer().isSkin(SHADOW_SKIN.getRGB() & 0xFFFFFF));
+        assertTrue(new RednessShareBinarizer().isLooseSkin(SHADOW_SKIN.getRGB() & 0xFFFFFF));
+    }
+
+    @Test
+    public void looseReachFillsAShadowInsideTheHand() {
+        WatershedSplitter.Split split = WatershedSplitter.split(handWithShadow(), new RednessShareBinarizer(),
+                0, 0, 200, 160, new Coordinate(30, 70), null, 2,
+                null, 0, new int[2], new int[2], false, Integer.MIN_VALUE, 6);
+
+        assertEquals(WatershedSplitter.FIRST, split.labelAt(65, 95), "the shadow patch is part of the hand");
+    }
+
+    @Test
+    public void looseReachTakesOnlyAFewPixelsOfWallThatTouchesTheHand() {
+        WatershedSplitter.Split split = WatershedSplitter.split(handWithShadow(), new RednessShareBinarizer(),
+                0, 0, 200, 160, new Coordinate(30, 70), null, 2,
+                null, 0, new int[2], new int[2], false, Integer.MIN_VALUE, 6);
+
+        assertEquals(WatershedSplitter.NONE, split.labelAt(140, 100),
+                "20px into wall-coloured area is beyond the reach");
+    }
+
+    @Test
+    public void looseReachNeverJumpsToThePicture() {
+        WatershedSplitter.Split split = WatershedSplitter.split(handWithShadow(), new RednessShareBinarizer(),
+                0, 0, 200, 160, new Coordinate(30, 70), null, 2,
+                null, 0, new int[2], new int[2], false, Integer.MIN_VALUE, 6);
+
+        assertEquals(WatershedSplitter.NONE, split.labelAt(160, 20), "the picture does not touch the hand");
+    }
+
+    @Test
+    public void withoutLooseReachTheShadowStaysAHole() {
+        WatershedSplitter.Split split = WatershedSplitter.split(handWithShadow(), new RednessShareBinarizer(),
+                0, 0, 200, 160, new Coordinate(30, 70), null, 2,
+                null, 0, new int[2], new int[2], false, Integer.MIN_VALUE, 0);
+
+        assertEquals(WatershedSplitter.NONE, split.labelAt(65, 95));
+    }
 }

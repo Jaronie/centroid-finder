@@ -120,6 +120,26 @@ public final class WatershedSplitter {
                               Coordinate seedA, Coordinate seedB, int seedRadius,
                               Split previous, int erode, int[] shiftA, int[] shiftB,
                               boolean sideSeeds, int sideSeedsFrom) {
+        return split(image, skin, x0, y0, width, height, seedA, seedB, seedRadius,
+                previous, erode, shiftA, shiftB, sideSeeds, sideSeedsFrom, 0);
+    }
+
+    /**
+     * @param looseReach how far, in pixels, skin may be grown from strict skin
+     *                   into pixels that only pass the loose test
+     *                   ({@link RednessShareBinarizer#isLooseSkin}). Fills the
+     *                   shadow patches the strict test drops from inside a
+     *                   hand, which can cut a player's hand point off from
+     *                   their thumb. The guardrails: a loose pixel only counts
+     *                   if it is reached from real skin, and only this short a
+     *                   way, so the wall and the picture cannot be taken more
+     *                   than a few pixels deep. 0 turns it off.
+     */
+    public static Split split(BufferedImage image, RednessShareBinarizer skin,
+                              int x0, int y0, int width, int height,
+                              Coordinate seedA, Coordinate seedB, int seedRadius,
+                              Split previous, int erode, int[] shiftA, int[] shiftB,
+                              boolean sideSeeds, int sideSeedsFrom, int looseReach) {
         x0 = Math.max(0, x0);
         y0 = Math.max(0, y0);
         width = Math.min(width, image.getWidth() - x0);
@@ -136,6 +156,9 @@ public final class WatershedSplitter {
                         + 114 * (rgb & 0xFF)) / 1000;
                 isSkin[i] = skin.isSkin(rgb);
             }
+        }
+        if (looseReach > 0) {
+            growLooseSkin(image, skin, x0, y0, width, height, isSkin, looseReach);
         }
         int[] cost = cost(luma, width, height);
 
@@ -275,5 +298,34 @@ public final class WatershedSplitter {
         return split.labelAt(x, y) == label
                 && split.labelAt(x - erode, y) == label && split.labelAt(x + erode, y) == label
                 && split.labelAt(x, y - erode) == label && split.labelAt(x, y + erode) == label;
+    }
+
+    /** Grows skin out from strict skin into loose-skin pixels, at most reach steps. */
+    private static void growLooseSkin(BufferedImage image, RednessShareBinarizer skin,
+                                      int x0, int y0, int width, int height,
+                                      boolean[] isSkin, int reach) {
+        int n = width * height;
+        int[] depth = new int[n];
+        java.util.Arrays.fill(depth, -1);
+        ArrayDeque<Integer> queue = new ArrayDeque<>();
+        for (int i = 0; i < n; i++) {
+            if (isSkin[i]) { depth[i] = 0; queue.add(i); }
+        }
+        while (!queue.isEmpty()) {
+            int i = queue.poll();
+            if (depth[i] >= reach) continue;
+            int x = i % width, y = i / width;
+            for (int k = 0; k < 4; k++) {
+                int nx = x + (k == 0 ? 1 : k == 1 ? -1 : 0);
+                int ny = y + (k == 2 ? 1 : k == 3 ? -1 : 0);
+                if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+                int j = ny * width + nx;
+                if (depth[j] >= 0) continue;
+                if (!skin.isLooseSkin(image.getRGB(x0 + nx, y0 + ny))) continue;
+                depth[j] = depth[i] + 1;
+                isSkin[j] = true;
+                queue.add(j);
+            }
+        }
     }
 }

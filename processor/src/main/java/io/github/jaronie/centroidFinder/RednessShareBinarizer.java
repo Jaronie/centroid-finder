@@ -69,4 +69,26 @@ public final class RednessShareBinarizer implements ImageBinarizer {
         }
         return out;
     }
+
+    /**
+     * Looser test for skin in shadow: red the strongest channel and redness
+     * share in a wider band, with no requirement that green beat blue.
+     *
+     * <p>Measured on p2_win: of the non-skin pixels enclosed by a hand, most
+     * failed only because green was not brighter than blue (shadowed skin
+     * turns slightly neutral or bluish), and the next largest group sat just
+     * under the 0.405 share cut-off. The wall sits near 0.37, with 95% of it
+     * under 0.39-0.40.
+     *
+     * <p>Never use this on its own: it lets in some wall and some of the
+     * orange picture. It is meant only for pixels grown out from strict skin,
+     * a short way -- see WatershedSplitter's loose reach.
+     */
+    public boolean isLooseSkin(int rgb) {
+        int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, bl = rgb & 0xFF;
+        int sum = r + g + bl;
+        if (sum <= 60 || r <= g || r <= bl) return false;
+        double share = (double) r / sum;
+        return share > 0.39 && share < 0.54;
+    }
 }
