@@ -1,0 +1,10 @@
+# Hand clicks for the start of each win clip, made by hand -- the clicks the
+# app asks a user for: the middle of each player's hand, not the thumb.
+# Coordinates are in the clip's displayed pixels (1080x1920 upright).
+# P1 is the left player, P2 the right.
+#
+# file              seconds  p1x  p1y   p2x  p2y
+p1_win.MOV          0        146  1028  738  1192
+p2_win.MOV          0        54   1076  732  1198
+p1_wins_p3.MOV      0        180  1230  454  1202
+p3_wins_p1.MOV      0        220  978   594  972

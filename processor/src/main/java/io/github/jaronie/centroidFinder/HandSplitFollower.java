@@ -93,15 +93,67 @@ public final class HandSplitFollower {
 
         WatershedSplitter.Split split = WatershedSplitter.split(frame, skin,
                 left, top, right - left, bottom - top, hand1, hand2, config.handRadius(),
-                null, 0, new int[2], new int[2], true);
+                null, 0, new int[2], new int[2], true, (int) Math.min(hand1Y, hand2Y));
         lastSplit = split;
 
         Coordinate tip1 = hand1 == null ? null : highest(split, WatershedSplitter.FIRST);
         Coordinate tip2 = hand2 == null ? null : highest(split, WatershedSplitter.SECOND);
 
+        // A pin is BOTH thumbs well down from their own raised height, with
+        // one on top -- the pinner lays its thumb flat to press, so it comes
+        // down too (p1_win: P1 from ~340px above its hand to ~155, P2 to
+        // ~210). Measured against each player's own raised thumb, not a
+        // height in the frame, because the hands move hundreds of pixels over
+        // a game. Thumbs that are up -- a lead, a stalemate -- never count.
+        if (tip1 != null) rise1.add(hand1Y - tip1.y());
+        if (tip2 != null) rise2.add(hand2Y - tip2.y());
+        if (tip1 != null) lowered1 = lowered(lowered1, hand1Y - tip1.y(), rise1);
+        if (tip2 != null) lowered2 = lowered(lowered2, hand2Y - tip2.y(), rise2);
+
+        // Both down: the one underneath is reported covered, which the
+        // referee counts as pinned by the other. "Underneath" is the lower tip
+        // in the frame.
+        boolean show1 = tip1 != null, show2 = tip2 != null;
+        if (show1 && show2 && lowered1 && lowered2) {
+            if (tip1.y() > tip2.y()) show1 = false; else show2 = false;
+        }
         return new FrameTips(seconds,
-                tip1 != null ? new TipResult(Anchor.P1, tip1, TipSource.MERGED) : TipResult.missing(Anchor.P1),
-                tip2 != null ? new TipResult(Anchor.P2, tip2, TipSource.MERGED) : TipResult.missing(Anchor.P2));
+                show1 ? new TipResult(Anchor.P1, tip1, TipSource.MERGED) : TipResult.missing(Anchor.P1),
+                show2 ? new TipResult(Anchor.P2, tip2, TipSource.MERGED) : TipResult.missing(Anchor.P2));
+    }
+
+    /** Each player's thumb height above their hand, over the clip so far. */
+    private final Baseline rise1 = new Baseline(), rise2 = new Baseline();
+    private boolean lowered1, lowered2;
+
+    /** Down once under 70% of the raised height; back up again above 80%. */
+    private static boolean lowered(boolean was, double rise, Baseline raised) {
+        if (!raised.ready()) return false;
+        double up = raised.value();
+        if (up <= 0) return false;
+        return was ? rise < up * 0.80 : rise < up * 0.70;
+    }
+
+    /**
+     * How high a player's thumb stands above their hand when raised: the 90th
+     * percentile of everything seen so far. Not the first few frames -- on
+     * p1_win the thumbs were still coming up for the first half second, and a
+     * baseline taken then made raised thumbs look half lowered.
+     */
+    private static final class Baseline {
+        private final java.util.List<Double> values = new java.util.ArrayList<>();
+        void add(double v) { values.add(v); }
+        boolean ready() { return values.size() >= 15; }
+        double value() {
+            java.util.List<Double> sorted = new java.util.ArrayList<>(values);
+            java.util.Collections.sort(sorted);
+            return sorted.get((int) (sorted.size() * 0.9));
+        }
+    }
+
+    /** Whether each player's thumb is currently well down from raised, for inspection. */
+    public boolean pressed(String player) {
+        return Anchor.P1.equals(player) ? lowered1 : lowered2;
     }
 
     /** The split from the most recent frame, for inspection. */

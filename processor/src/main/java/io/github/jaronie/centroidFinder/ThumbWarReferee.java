@@ -25,11 +25,26 @@ public final class ThumbWarReferee implements GameReferee {
      *                         past that, the state freezes
      */
     public record Config(double pinLine, double pinDistance, double pinHoldSeconds,
-                         double leadMargin, double missingTolerance) {
+                         double leadMargin, double missingTolerance, boolean pinOnlyWhenCovered) {
         public Config {
             if (pinDistance < 0 || pinHoldSeconds < 0 || leadMargin <= 0 || missingTolerance < 0) {
                 throw new IllegalArgumentException("Invalid referee config: " + this);
             }
+        }
+
+        public Config(double pinLine, double pinDistance, double pinHoldSeconds,
+                      double leadMargin, double missingTolerance) {
+            this(pinLine, pinDistance, pinHoldSeconds, leadMargin, missingTolerance, false);
+        }
+
+        /**
+         * The same settings, but a pin is only ever declared while one thumb
+         * is reported covered. For a tracker that reports a thumb pressed down
+         * onto its own hand as covered: one thumb merely being lower than the
+         * other is then a lead, never a pin, however long it lasts.
+         */
+        public Config pinningOnlyWhenCovered() {
+            return new Config(pinLine, pinDistance, pinHoldSeconds, leadMargin, missingTolerance, true);
         }
         double leadRelease() { return leadMargin / 2; }
 
@@ -229,6 +244,12 @@ public final class ThumbWarReferee implements GameReferee {
         // is about to prove.
         if (!collapsed) {
             updateLead(b.y() - a.y()); // positive: P1 is higher
+        }
+        if (cfg.pinOnlyWhenCovered()) {
+            // Both thumbs are showing, so neither is pressed down: any pin is
+            // over, and none starts from the shape of the two tips alone.
+            pinner = Side.NONE;
+            return current = stateNow();
         }
 
         // A pin looks like one of two things: the stack, while the pinned

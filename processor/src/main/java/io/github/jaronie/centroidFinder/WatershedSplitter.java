@@ -110,6 +110,16 @@ public final class WatershedSplitter {
                               Coordinate seedA, Coordinate seedB, int seedRadius,
                               Split previous, int erode, int[] shiftA, int[] shiftB,
                               boolean sideSeeds) {
+        return split(image, skin, x0, y0, width, height, seedA, seedB, seedRadius,
+                previous, erode, shiftA, shiftB, sideSeeds, Integer.MIN_VALUE);
+    }
+
+    /** @param sideSeedsFrom frame row from which the edge seeds start, or MIN_VALUE for the whole edge */
+    public static Split split(BufferedImage image, RednessShareBinarizer skin,
+                              int x0, int y0, int width, int height,
+                              Coordinate seedA, Coordinate seedB, int seedRadius,
+                              Split previous, int erode, int[] shiftA, int[] shiftB,
+                              boolean sideSeeds, int sideSeedsFrom) {
         x0 = Math.max(0, x0);
         y0 = Math.max(0, y0);
         width = Math.min(width, image.getWidth() - x0);
@@ -151,7 +161,11 @@ public final class WatershedSplitter {
             }
         }
         if (sideSeeds) {
-            for (int y = 0; y < height; y++) {
+            // Only from the hands' height down: arms come in low. Seeding the
+            // whole edge labelled the skin-coloured artwork above the players
+            // as P2's hand on p3_wins_p1, and P2's "thumb" sat on the picture.
+            int from = sideSeedsFrom == Integer.MIN_VALUE ? 0 : Math.max(0, sideSeedsFrom - y0);
+            for (int y = from; y < height; y++) {
                 int left = y * width, right = y * width + width - 1;
                 if (isSkin[left] && labels[left] == NONE) { labels[left] = FIRST; buckets[0].add(left); }
                 if (isSkin[right] && labels[right] == NONE) { labels[right] = SECOND; buckets[0].add(right); }

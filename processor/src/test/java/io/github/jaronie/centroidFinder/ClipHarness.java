@@ -879,8 +879,28 @@ public final class ClipHarness {
         Files.deleteIfExists(csv);
         if (rows.isEmpty()) throw new IllegalStateException("no rows written");
 
-        Verdict verdict = judgeWithUnit(rows, unit);
+        Verdict verdict = judgeByCover(rows, unit);
         return new Outcome(verdict.winner(), verdict.wonAt(),
                 rowsWritten == 0 ? 0 : (double) both / rowsWritten, unit, 0, rows.size());
+    }
+
+    /**
+     * Judges rows from {@link HandSplitFollower}, which reports a thumb
+     * pressed down onto its own hand as covered. Pins come ONLY from that:
+     * no pin line, and one thumb being lower is a lead, not a pin.
+     */
+    private static Verdict judgeByCover(List<String> rows, double unit) {
+        ThumbWarReferee referee = new ThumbWarReferee(new ThumbWarReferee.Config(
+                0, 4.0 * unit, ThumbWarReferee.DEFAULT_PIN_HOLD,
+                Math.max(2, 0.10 * unit), ThumbWarReferee.DEFAULT_MISSING_TOLERANCE)
+                .pinningOnlyWhenCovered());
+        for (String row : rows) {
+            String[] f = row.split(",");
+            FrameTips tips = new FrameTips(Double.parseDouble(f[0]), parse(Anchor.P1, f, 1), parse(Anchor.P2, f, 4));
+            GameState state = referee.judge(tips);
+            if (state == GameState.P1_WINS) return new Verdict("P1", tips.seconds());
+            if (state == GameState.P2_WINS) return new Verdict("P2", tips.seconds());
+        }
+        return new Verdict(null, null);
     }
 }
