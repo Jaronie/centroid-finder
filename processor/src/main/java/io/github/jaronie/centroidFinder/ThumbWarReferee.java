@@ -75,13 +75,19 @@ public final class ThumbWarReferee implements GameReferee {
         Point last;
         double missingSince = Double.NaN;
 
-        Point resolve(Point seen, double t, double tolerance) {
+        /** Record what this frame showed. {@code last} is kept either way. */
+        void note(Point seen, double t) {
             if (seen != null) {
                 last = seen;
                 missingSince = Double.NaN;
-                return seen;
+            } else if (Double.isNaN(missingSince)) {
+                missingSince = t;
             }
-            if (Double.isNaN(missingSince)) missingSince = t;
+        }
+
+        /** The position to use, or null once the gap is too long to coast. */
+        Point within(Point seen, double t, double tolerance) {
+            if (seen != null) return seen;
             return (last != null && t - missingSince <= tolerance) ? last : null;
         }
     }
@@ -107,21 +113,96 @@ public final class ThumbWarReferee implements GameReferee {
         if (winner != Side.NONE) return current; // terminal
 
         double t = tips.seconds();
-        Point a = m1.resolve(observe(tips.p1()), t, cfg.missingTolerance());
-        Point b = m2.resolve(observe(tips.p2()), t, cfg.missingTolerance());
+        Point seen1 = observe(tips.p1());
+        Point seen2 = observe(tips.p2());
+        m1.note(seen1, t);
+        m2.note(seen2, t);
 
-        if (a == null || b == null) {
-            // Missing past tolerance: keep the state, don't advance the timers.
-            if (Double.isNaN(freezeStart)) freezeStart = t;
-            return current;
+        // Either tip may be coasted on its last position for a short while.
+        Point a = m1.within(seen1, t, cfg.missingTolerance());
+        Point b = m2.within(seen2, t, cfg.missingTolerance());
+
+        if (seen1 == null && seen2 == null) {
+            // Nothing visible at all: a broken mask, or both hands gone. No
+            // evidence either way, so coast while that is still fresh and
+            // then hold the state and stop the clock.
+            return a == null || b == null ? freeze(t) : evaluate(a, b, t);
         }
+
+        if (seen1 == null || seen2 == null) {
+            // Exactly one thumb visible. The other being invisible is not an
+            // absence of evidence -- a thumb vanishes because something is on
+            // top of it, and the only thing in a position to be on top of it
+            // is the other thumb. So if it was last seen in contact with the
+            // visible one and low, it is being pinned BY it, and the hold
+            // clock must keep running. Freezing here is why a pin could never
+            // complete: the pinned thumb is hidden for exactly as long as the
+            // pin lasts, which is exactly the interval being timed.
+            boolean firstVisible = seen1 != null;
+            Point visible = firstVisible ? seen1 : seen2;
+            Point lastLost = firstVisible ? m2.last : m1.last;
+            if (coveredBy(lastLost, visible)) {
+                return pinBy(firstVisible ? Side.P1 : Side.P2, t);
+            }
+            // Not covered -- it left the frame, or the mask dropped it
+            // somewhere unrelated. Coast on its last position if that is still
+            // fresh, otherwise there is nothing to judge.
+            return a == null || b == null ? freeze(t) : evaluate(a, b, t);
+        }
+
+        return evaluate(seen1, seen2, t);
+    }
+
+    /** Hold the state and stop the clock; nothing here is evidence. */
+    private GameState freeze(double t) {
+        if (Double.isNaN(freezeStart)) freezeStart = t;
+        return current;
+    }
+
+    private void thaw(double t) {
         if (!Double.isNaN(freezeStart)) {
             // The frozen stretch does not count toward the hold.
             if (pinner != Side.NONE) pinStart += t - freezeStart;
             freezeStart = Double.NaN;
         }
+    }
 
-        updateLead(b.y() - a.y()); // positive: P1 is higher
+    /**
+     * Was the lost thumb last seen underneath the visible one, close enough to
+     * be touching it and low enough to be a pin?
+     *
+     * <p>This is what separates "covered" from "gone". A thumb that leaves the
+     * frame was last seen away from the other one, or high, or both; a thumb
+     * that is being pinned was last seen pressed against it near the bottom.
+     * {@code hide.MOV} is the clip that must not pass this test.
+     */
+    private boolean coveredBy(Point lost, Point visible) {
+        if (lost == null || visible == null) {
+            return false;
+        }
+        boolean low = lost.y() > cfg.pinLine() && visible.y() > cfg.pinLine();
+        boolean touching = Math.abs(lost.x() - visible.x()) <= cfg.pinDistance();
+        boolean underneath = lost.y() >= visible.y() - cfg.leadMargin();
+        return low && touching && underneath;
+    }
+
+    /** The named side is pinning right now; start or continue its clock. */
+    private GameState pinBy(Side side, double t) {
+        thaw(t);
+        lead = side;                       // it is demonstrably on top
+        if (pinner != side) {
+            pinner = side;
+            pinStart = t;
+        }
+        if (t - pinStart >= cfg.pinHoldSeconds()) {
+            winner = pinner;
+        }
+        return current = stateNow();
+    }
+
+    /** Both positions are usable: the ordinary case. */
+    private GameState evaluate(Point a, Point b, double t) {
+        thaw(t);
 
         boolean below = a.y() > cfg.pinLine() && b.y() > cfg.pinLine();
         // A pin is one thumb STACKED ON another, so it is tested as two
@@ -134,7 +215,29 @@ public final class ThumbWarReferee implements GameReferee {
         boolean sideBySide = Math.abs(a.x() - b.x()) <= cfg.pinDistance();
         boolean stacked = Math.abs(a.y() - b.y()) >= cfg.leadMargin();
 
-        boolean pinShape = below && sideBySide && stacked;
+        // The other face of occlusion. When the pinning thumb covers the
+        // pinned one, the finder returns the nearest VISIBLE point of the
+        // pinned thumb -- which is the same place -- so instead of going
+        // missing, the two tips land on top of each other. That is not two
+        // thumbs that happen to be near each other; it is one thumb being
+        // reported twice, and it means the same thing as the missing case.
+        boolean collapsed = Math.abs(a.x() - b.x()) <= cfg.leadMargin()
+                && Math.abs(a.y() - b.y()) <= cfg.leadMargin();
+
+        // A collapsed pair carries no usable gap, so it must not be allowed to
+        // move the lead -- least of all to erase it moments before the pin it
+        // is about to prove.
+        if (!collapsed) {
+            updateLead(b.y() - a.y()); // positive: P1 is higher
+        }
+
+        // A pin looks like one of two things: the stack, while the pinned
+        // thumb is still visible beneath the other, or the collapse, once it
+        // is not. Both count, and nothing else does -- two thumbs that are
+        // level and clearly apart have escaped, which is how a pin ends
+        // without the hands separating.
+        boolean pinShape = below && sideBySide && (stacked || collapsed);
+
         if (pinner != Side.NONE && (!pinShape || lead != pinner)) {
             pinner = Side.NONE; // pin broken, timer resets
         }
@@ -146,8 +249,7 @@ public final class ThumbWarReferee implements GameReferee {
             winner = pinner;
         }
 
-        current = stateNow();
-        return current;
+        return current = stateNow();
     }
 
     /** Opens at leadMargin, holds until the gap drops below leadRelease. */

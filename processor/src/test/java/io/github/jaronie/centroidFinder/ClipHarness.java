@@ -56,12 +56,6 @@ public final class ClipHarness {
 
     public record Expectation(String file, String expected, String note) {
 
-        /** Whether this clip has a single right answer for WHO won. */
-        public boolean scored() { return !"MULTI".equals(expected); }
-
-        /** A clip of several games back to back. */
-        public boolean multiGame() { return "MULTI".equals(expected); }
-
         public boolean expectsNoWinner() { return "NONE".equals(expected); }
     }
 

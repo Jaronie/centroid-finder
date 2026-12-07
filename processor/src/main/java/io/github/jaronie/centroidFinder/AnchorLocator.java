@@ -25,7 +25,7 @@ import java.util.List;
  * the nearest region for each seed independently can hand both seeds the same
  * region; scoring the two possible pairings and taking the cheaper one cannot.
  */
-public final class AnchorLocator {
+public final class AnchorLocator implements AnchorStrategy {
 
     /** Default smallest border run treated as an arm rather than noise. */
     public static final int DEFAULT_MIN_BORDER_RUN = 3;
@@ -136,6 +136,7 @@ public final class AnchorLocator {
      * @throws IllegalStateException    if the mask does not have two border-contact
      *                                  regions, or neither seed can reach them
      */
+    @Override
     public Anchors locate(BinaryMask mask, Coordinate p1Seed, Coordinate p2Seed) {
         if (mask == null) {
             throw new NullPointerException("Mask cannot be null.");

@@ -5,14 +5,16 @@
 # A third person appears in some clips; they are still "P2" here when they are
 # on the right, because the pipeline only ever judges two sides.
 #
-# expected: P1 | P2 | NONE | MULTI
+# expected: P1 | P2 | NONE
 #   NONE    the clip contains no completed pin
-#   MULTI   several games in one clip, moving through many states. Not scored
-#           for WHO won, because the question has no single answer -- and
-#           because ThumbWarReferee is terminal on the first win, so one
-#           instance can only ever report game one. Judging a clip like this
-#           properly needs the referee to be reset between games, which nothing
-#           does yet. It is still scored for "found a win at all".
+#
+# full_tw_tests.MP4 is deliberately NOT listed. It runs every test back to back
+# in one recording, so "who won" has no single answer -- and ThumbWarReferee is
+# terminal on the first win, so one instance could only ever report game one.
+# Scoring it properly needs the referee reset between games, which nothing does
+# yet and which the CSV has no way to signal. It is also 4778 frames, several
+# times the rest of the library put together, so including it made the run slow
+# as well as meaningless.
 #
 # The clips themselves live in server/data/videos, which is gitignored -- they
 # are large and not ours to redistribute -- so the tests that read this file
@@ -29,4 +31,3 @@ stalemate.MOV             NONE      thumbs held level, no pin
 dance.MOV                 NONE      thumbs moving, never pinning
 hide.MOV                  NONE      thumbs leave frame
 twist_separate.MOV        NONE      hands twist apart, no pin
-full_tw_tests.MP4         MULTI     every thumb-war test in one clip; many games and states

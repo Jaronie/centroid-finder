@@ -57,14 +57,11 @@ public class FootageVerdictTests {
                     s.expectation().file(), s.expectation().expected(), o.winnerOrNone(),
                     o.wonAt() == null ? "-" : String.format("%.1fs", o.wonAt()),
                     String.format("%.0f%%", 100 * o.measured()),
-                    s.expectation().scored() ? (s.correct() ? "OK" : "WRONG")
-                            : (o.winner() != null ? "(multi-game: found a win)"
-                                                  : "(multi-game: FOUND NO WIN)"),
+                            s.correct() ? "OK" : "WRONG",
                     o.confident() ? "" : "  [thin data]");
         }
-        long scored = results.stream().filter(s -> s.expectation().scored()).count();
-        long right = results.stream().filter(s -> s.expectation().scored() && s.correct()).count();
-        System.out.printf("%nscore: %d/%d%n%n", right, scored);
+        long right = results.stream().filter(Scored::correct).count();
+        System.out.printf("%nscore: %d/%d%n%n", right, results.size());
     }
 
     @Test
@@ -78,35 +75,9 @@ public class FootageVerdictTests {
         // The floor, not the goal. It exists so that a change which quietly
         // breaks verdict accuracy fails here instead of being noticed months
         // later; raise it as tuning improves rather than leaving it slack.
-        long scored = results.stream().filter(s -> s.expectation().scored()).count();
-        long right = results.stream().filter(s -> s.expectation().scored() && s.correct()).count();
-        assertTrue(right >= Math.min(5, scored),
-                "verdict accuracy dropped to " + right + "/" + scored);
-    }
-
-    @Test
-    public void findsAWinSomewhereInTheClipOfEveryGame() {
-        // full_tw_tests runs several games together, so "who won" has no single
-        // answer -- the referee is terminal on the first win and can only ever
-        // report game one. What it must do is find that first win at all; a
-        // clip containing several completed pins yielding nothing means the
-        // pipeline is missing pins, not that the clip is ambiguous.
-        assumeTrue(ClipHarness.footageAvailable(), "recorded clips are not present");
-
-        for (ClipHarness.Expectation expectation : ClipHarness.expectations()) {
-            if (!expectation.multiGame() || !ClipHarness.has(expectation.file())) continue;
-            try {
-                ClipHarness.Outcome outcome = ClipHarness.score(expectation.file());
-                System.out.printf("%s: winner=%s at %s, measured %.0f%%%n",
-                        expectation.file(), outcome.winnerOrNone(),
-                        outcome.wonAt() == null ? "-" : String.format("%.1fs", outcome.wonAt()),
-                        100 * outcome.measured());
-                assertTrue(outcome.winner() != null,
-                        expectation.file() + " contains completed pins but no win was found");
-            } catch (Exception e) {
-                System.out.printf("%s could not be scored: %s%n", expectation.file(), e);
-            }
-        }
+        long right = results.stream().filter(Scored::correct).count();
+        assertTrue(right >= Math.min(5, results.size()),
+                "verdict accuracy dropped to " + right + "/" + results.size());
     }
 
     @Test

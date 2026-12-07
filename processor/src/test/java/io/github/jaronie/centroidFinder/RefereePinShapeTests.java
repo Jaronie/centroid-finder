@@ -83,8 +83,13 @@ public class RefereePinShapeTests {
     @Test
     public void aPinBreaksWhenTheThumbsLevelOutWithoutSeparating() {
         // The release this change makes possible: the pinned thumb pushes back
-        // up to level while the two stay in contact. Under a plain distance
+        // up to level while the hands stay in contact. Under a plain distance
         // test the tips are still "close" and the pin would never break.
+        //
+        // The escaped pair has to be far enough APART to be two visible
+        // thumbs. Two tips a few pixels from each other are not two thumbs
+        // side by side -- thumbs are wider than that -- they are one thumb
+        // hiding another, which is a pin, and the referee reads them that way.
         ThumbWarReferee referee = referee();
         GameState pinning = GameState.NEUTRAL;
         for (int i = 0; i < 20; i++) {
@@ -92,9 +97,68 @@ public class RefereePinShapeTests {
         }
         assertEquals(GameState.P1_PINNING, pinning, "setup: the pin should be on");
 
-        GameState after = referee.judge(tips(21 * FRAME, 200, 170, 205, 172));
+        GameState after = referee.judge(tips(21 * FRAME, 200, 170, 235, 172));
 
         assertNotEquals(GameState.P1_PINNING, after, "levelling out must end the pin");
+    }
+
+    // --------------------------------------------- occlusion as pin evidence
+
+    @Test
+    public void aThumbThatVanishesUnderTheOtherIsBeingPinnedByIt() {
+        // A thumb does not become invisible on its own. The only thing in a
+        // position to cover it is the other thumb, so losing it while the two
+        // are in contact and low is evidence OF a pin, not an absence of
+        // evidence. The clock has to keep running: the pinned thumb is hidden
+        // for exactly as long as the pin lasts, which is the interval being
+        // timed, so freezing here means a pin can never complete.
+        ThumbWarReferee referee = referee();
+        referee.judge(tips(0.0, 200, 150, 205, 190));   // visibly stacked
+
+        GameState state = GameState.NEUTRAL;
+        for (int i = 1; i <= 60; i++) {
+            state = referee.judge(new FrameTips(i * FRAME,
+                    new TipResult(Anchor.P1, new Coordinate(200, 150), TipSource.MERGED),
+                    TipResult.missing(Anchor.P2)));
+        }
+
+        assertEquals(GameState.P1_WINS, state,
+                "the pin should have been held through the occlusion");
+    }
+
+    @Test
+    public void aThumbThatLeavesTheFrameIsNotBeingPinned() {
+        // The guard that keeps the rule above honest, and what hide.MOV
+        // exercises: a thumb last seen high and well away from the other one
+        // has gone out of frame, not under it.
+        ThumbWarReferee referee = referee();
+        referee.judge(tips(0.0, 200, 60, 600, 50));     // far apart, above the line
+
+        GameState state = GameState.NEUTRAL;
+        for (int i = 1; i <= 60; i++) {
+            state = referee.judge(new FrameTips(i * FRAME,
+                    new TipResult(Anchor.P1, new Coordinate(200, 60), TipSource.MERGED),
+                    TipResult.missing(Anchor.P2)));
+        }
+
+        assertNotEquals(GameState.P1_WINS, state, "a departed thumb is not a pinned one");
+        assertNotEquals(GameState.P1_PINNING, state);
+    }
+
+    @Test
+    public void bothThumbsVanishingIsStillJustMissingData() {
+        // Losing ONE thumb says something; losing both says only that the mask
+        // broke. The hold timer must still freeze there.
+        ThumbWarReferee referee = referee();
+        referee.judge(tips(0.0, 200, 150, 205, 190));
+
+        GameState state = GameState.NEUTRAL;
+        for (int i = 1; i <= 60; i++) {
+            state = referee.judge(FrameTips.missing(i * FRAME));
+        }
+
+        assertNotEquals(GameState.P1_WINS, state,
+                "no evidence either way must not become a win");
     }
 
     @Test

@@ -105,7 +105,7 @@ public final class MultiTargetPipeline {
 
     private final ImageBinarizer binarizer;
     private final Setup setup;
-    private final AnchorLocator locator;
+    private final AnchorStrategy locator;
     private final ThumbTipFinder tipFinder;
     private final TipTracker tracker;
     private final FrameValidator validator;
@@ -114,7 +114,7 @@ public final class MultiTargetPipeline {
     private final BinaryGroupFinder groupFinder;
     private final TopNComponentSelector selector;
 
-    public MultiTargetPipeline(ImageBinarizer binarizer, Setup setup, AnchorLocator locator,
+    public MultiTargetPipeline(ImageBinarizer binarizer, Setup setup, AnchorStrategy locator,
                                ThumbTipFinder tipFinder, TipTracker tracker, FrameValidator validator,
                                GameReferee referee, MultiCentroidCsvWriter csv) {
         if (binarizer == null || setup == null || locator == null || tipFinder == null
