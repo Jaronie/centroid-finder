@@ -45,6 +45,7 @@ public final class ThumbSplitFollower {
     private int lost1, lost2;
     private boolean started;
     private WatershedSplitter.Split lastSplit;
+    private int[] lastLuma;
 
     public ThumbSplitFollower(Config config) {
         this.config = config;
@@ -80,6 +81,7 @@ public final class ThumbSplitFollower {
                 x2 = again[1].x(); y2 = again[1].y();
                 lost1 = lost2 = 0;
                 lastSplit = null;               // the hands moved; old regions are stale
+                lastLuma = null;
             }
         }
 
@@ -87,12 +89,28 @@ public final class ThumbSplitFollower {
         int left = (int) Math.min(x1, x2) - pad, top = (int) Math.min(y1, y2) - pad;
         int right = (int) Math.max(x1, x2) + pad, bottom = (int) Math.max(y1, y2) + pad;
 
+        int[] luma = luma(frame);
+        int[] shift1 = new int[2], shift2 = new int[2];
+        if (lastSplit != null && lastLuma != null && lastLuma.length == luma.length) {
+            shift1 = estimateShift(lastLuma, luma, frame.getWidth(), frame.getHeight(),
+                    lastSplit, WatershedSplitter.FIRST);
+            shift2 = estimateShift(lastLuma, luma, frame.getWidth(), frame.getHeight(),
+                    lastSplit, WatershedSplitter.SECOND);
+            // Move each tip with its hand before searching for it, so a fast
+            // move does not leave the search box behind.
+            if (!found1 || lost1 == 0) { x1 += shift1[0]; y1 += shift1[1]; }
+            if (!found2 || lost2 == 0) { x2 += shift2[0]; y2 += shift2[1]; }
+            left = (int) Math.min(x1, x2) - pad; top = (int) Math.min(y1, y2) - pad;
+            right = (int) Math.max(x1, x2) + pad; bottom = (int) Math.max(y1, y2) + pad;
+        }
+
         Coordinate seed1 = snap(frame, (int) x1, (int) y1);
         Coordinate seed2 = snap(frame, (int) x2, (int) y2);
         WatershedSplitter.Split split = WatershedSplitter.split(frame, skin,
                 left, top, right - left, bottom - top, seed1, seed2, config.seedRadius(),
-                lastSplit, ERODE);
+                lastSplit, ERODE, shift1, shift2, true);
         lastSplit = split;
+        lastLuma = luma;
 
         Coordinate tip1 = highestNear(split, WatershedSplitter.FIRST, x1, y1, lost1);
         Coordinate tip2 = highestNear(split, WatershedSplitter.SECOND, x2, y2, lost2);
@@ -125,6 +143,11 @@ public final class ThumbSplitFollower {
         for (int y = cy - radius; y <= cy + radius; y++) {
             for (int x = cx - radius; x <= cx + radius; x++) {
                 if (split.labelAt(x, y) != label) continue;
+                // A tip has to sit on a solid part of the region, not on a
+                // sliver a few pixels wide. On p1_win P2's region ran a thin
+                // strip up a crease in P1's thumb, P2's dot climbed it to the
+                // top, and the two dots read as level.
+                if (!solid(split, label, x, y)) continue;
                 if (best == null || y < best.y()
                         || (y == best.y() && Math.abs(x - cx) < Math.abs(best.x() - cx))) {
                     best = new Coordinate(x, y);
@@ -215,4 +238,85 @@ public final class ThumbSplitFollower {
                 new Coordinate(left[0] * GRID, left[1] * GRID),
                 new Coordinate(right[0] * GRID, right[1] * GRID)};
     }
+
+    /** Largest hand movement looked for between two frames, in pixels. */
+    private static final int MAX_SHIFT = 72;
+
+    /**
+     * How far one player's hand moved since the last frame, as {dx, dy}.
+     *
+     * <p>Takes a sample of pixels from inside that player's region last frame
+     * and finds the shift that makes them look most like the same pixels this
+     * frame (smallest summed brightness difference). Coarse first, then
+     * refined, so a 70px move costs a few thousand comparisons, not millions.
+     */
+    private static int[] estimateShift(int[] before, int[] now, int width, int height,
+                                       WatershedSplitter.Split split, int label) {
+        java.util.List<int[]> samples = new java.util.ArrayList<>();
+        int total = 0;
+        for (int i = 0; i < split.labels().length; i++) if (split.labels()[i] == label) total++;
+        if (total < 30) return new int[2];
+        int stride = Math.max(1, total / 400);
+        int seen = 0;
+        for (int y = 0; y < split.height(); y++) {
+            for (int x = 0; x < split.width(); x++) {
+                if (split.labels()[y * split.width() + x] != label) continue;
+                if (seen++ % stride == 0) samples.add(new int[] {split.x0() + x, split.y0() + y});
+            }
+        }
+        int bestX = 0, bestY = 0;
+        long best = cost(before, now, width, height, samples, 0, 0);
+        for (int dy = -MAX_SHIFT; dy <= MAX_SHIFT; dy += 6) {
+            for (int dx = -MAX_SHIFT; dx <= MAX_SHIFT; dx += 6) {
+                long c = cost(before, now, width, height, samples, dx, dy);
+                if (c < best) { best = c; bestX = dx; bestY = dy; }
+            }
+        }
+        int cx = bestX, cy = bestY;
+        for (int dy = cy - 5; dy <= cy + 5; dy++) {
+            for (int dx = cx - 5; dx <= cx + 5; dx++) {
+                long c = cost(before, now, width, height, samples, dx, dy);
+                if (c < best) { best = c; bestX = dx; bestY = dy; }
+            }
+        }
+        return new int[] {bestX, bestY};
+    }
+
+    private static long cost(int[] before, int[] now, int width, int height,
+                             java.util.List<int[]> samples, int dx, int dy) {
+        long sum = 0;
+        for (int[] p : samples) {
+            int nx = p[0] + dx, ny = p[1] + dy;
+            if (nx < 0 || ny < 0 || nx >= width || ny >= height) { sum += 255; continue; }
+            sum += Math.abs(before[p[1] * width + p[0]] - now[ny * width + nx]);
+        }
+        return sum;
+    }
+
+    private static int[] luma(BufferedImage frame) {
+        int w = frame.getWidth(), h = frame.getHeight();
+        int[] out = new int[w * h];
+        int[] row = new int[w];
+        for (int y = 0; y < h; y++) {
+            frame.getRGB(0, y, w, 1, row, 0, w);
+            for (int x = 0; x < w; x++) {
+                int rgb = row[x];
+                out[y * w + x] = (299 * ((rgb >> 16) & 0xFF) + 587 * ((rgb >> 8) & 0xFF)
+                        + 114 * (rgb & 0xFF)) / 1000;
+            }
+        }
+        return out;
+    }
+
+    /** Thinner than this, a run of a player's region is a sliver, not a thumb. */
+    private static final int SOLID = 3;
+
+    private static boolean solid(WatershedSplitter.Split split, int label, int x, int y) {
+        // Below the point the thumb must continue: a tip has its thumb under
+        // or beside it, so check down and to both sides.
+        return split.labelAt(x, y + SOLID) == label
+                && split.labelAt(x - SOLID, y + SOLID) == label
+                && split.labelAt(x + SOLID, y + SOLID) == label;
+    }
+
 }

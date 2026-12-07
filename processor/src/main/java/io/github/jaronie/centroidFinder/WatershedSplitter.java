@@ -88,6 +88,28 @@ public final class WatershedSplitter {
                               int x0, int y0, int width, int height,
                               Coordinate seedA, Coordinate seedB, int seedRadius,
                               Split previous, int erode) {
+        return split(image, skin, x0, y0, width, height, seedA, seedB, seedRadius,
+                previous, erode, new int[2], new int[2], false);
+    }
+
+    /**
+     * @param shiftA how far the first player's hand moved since the previous
+     *               frame, {dx, dy}; their old region is moved by this much
+     *               before it seeds. Without it, a fast move -- a thumb
+     *               slamming down into a pin, ~100px in two frames on p1_win
+     *               -- left the old region behind where the hand used to be.
+     * @param shiftB the same for the second player
+     * @param sideSeeds also start the first flood from skin on the LEFT edge
+     *               of the region and the second from the RIGHT edge. P1's arm
+     *               comes in from the left and P2's from the right, so each
+     *               hand is grown from its own arm, and one player's flood can
+     *               no longer reach the other's thumb first.
+     */
+    public static Split split(BufferedImage image, RednessShareBinarizer skin,
+                              int x0, int y0, int width, int height,
+                              Coordinate seedA, Coordinate seedB, int seedRadius,
+                              Split previous, int erode, int[] shiftA, int[] shiftB,
+                              boolean sideSeeds) {
         x0 = Math.max(0, x0);
         y0 = Math.max(0, y0);
         width = Math.min(width, image.getWidth() - x0);
@@ -118,15 +140,21 @@ public final class WatershedSplitter {
                     int i = y * width + x;
                     if (!isSkin[i]) continue;
                     int fx = x0 + x, fy = y0 + y;
-                    int label = previous.labelAt(fx, fy);
-                    if (label == NONE) continue;
-                    if (previous.labelAt(fx - erode, fy) != label || previous.labelAt(fx + erode, fy) != label
-                            || previous.labelAt(fx, fy - erode) != label || previous.labelAt(fx, fy + erode) != label) {
-                        continue;                       // near the edge: leave it free to move
-                    }
-                    labels[i] = label;
+                    // Where this pixel was last frame, if it belongs to each
+                    // player's hand: undo that player's movement.
+                    boolean a = interior(previous, FIRST, fx - shiftA[0], fy - shiftA[1], erode);
+                    boolean b = interior(previous, SECOND, fx - shiftB[0], fy - shiftB[1], erode);
+                    if (a == b) continue;               // neither, or both: leave it to the flood
+                    labels[i] = a ? FIRST : SECOND;
                     buckets[0].add(i);
                 }
+            }
+        }
+        if (sideSeeds) {
+            for (int y = 0; y < height; y++) {
+                int left = y * width, right = y * width + width - 1;
+                if (isSkin[left] && labels[left] == NONE) { labels[left] = FIRST; buckets[0].add(left); }
+                if (isSkin[right] && labels[right] == NONE) { labels[right] = SECOND; buckets[0].add(right); }
             }
         }
         seedPatch(seedA, seedB, FIRST, seedRadius, x0, y0, width, height, isSkin, labels, buckets);
@@ -226,5 +254,12 @@ public final class WatershedSplitter {
             }
         }
         return out;
+    }
+
+    /** Whether (x, y) is inside the label's region in the split, away from its edge. */
+    private static boolean interior(Split split, int label, int x, int y, int erode) {
+        return split.labelAt(x, y) == label
+                && split.labelAt(x - erode, y) == label && split.labelAt(x + erode, y) == label
+                && split.labelAt(x, y - erode) == label && split.labelAt(x, y + erode) == label;
     }
 }
