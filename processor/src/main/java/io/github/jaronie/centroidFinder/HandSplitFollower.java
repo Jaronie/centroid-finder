@@ -122,28 +122,43 @@ public final class HandSplitFollower {
         // Both down: the one underneath is reported covered, which the
         // referee counts as pinned by the other. "Underneath" is the lower tip
         // in the frame.
-        // Who is on top is decided over the last third of a second by
-        // majority, not frame by frame: the split occasionally hands a piece
-        // of one thumb to the other player for a single frame, and on
-        // p3_wins_p1 that flipped the lower tip every few frames, each flip
-        // resetting the pinner's hold clock.
+        // A pin is one player's thumb down with the OTHER player's hand right
+        // on top of it -- in the area just above the down thumb's tip. The
+        // winner's own thumb height does not matter: in p2_win and p1_wins_p3
+        // the winner presses at an angle, barely lowering its own thumb, so
+        // requiring both thumbs down missed both pins.
+        //
+        // Who is on top is then decided over the last half second and is
+        // sticky: the split occasionally hands a piece of one thumb to the
+        // other player for a few frames, and frame by frame that flipped the
+        // pinner and reset the hold clock.
         boolean show1 = tip1 != null, show2 = tip2 != null;
-        boolean onlyOneDown = lowered1 != lowered2 && show1 && show2
-                && (lowered1 ? tip1.y() > tip2.y() : tip2.y() > tip1.y());
-        if (show1 && show2 && ((lowered1 && lowered2) || (LOSER_ONLY && onlyOneDown))) {
-            recentFirstOnTop.addLast(tip1.y() < tip2.y());
+        int reach = Math.max(6, pad / 2);
+        boolean p2Covered = show1 && show2 && lowered2 && onTopOf(split, WatershedSplitter.FIRST, tip2, reach);
+        boolean p1Covered = show1 && show2 && lowered1 && onTopOf(split, WatershedSplitter.SECOND, tip1, reach);
+        // Both thumbs down is a pin too, the lower one underneath. The two
+        // rules catch different pins: on p3_wins_p1 both thumbs come down but
+        // P3's hand is not directly over P1's highest point.
+        if (show1 && show2 && lowered1 && lowered2 && !p1Covered && !p2Covered) {
+            if (tip1.y() > tip2.y()) p1Covered = true; else p2Covered = true;
+        }
+        if (p1Covered || p2Covered) {
+            boolean firstOnTopNow = p2Covered && !p1Covered ? true
+                    : p1Covered && !p2Covered ? false
+                    : tip1.y() < tip2.y();
+            recentFirstOnTop.addLast(firstOnTopNow);
             while (recentFirstOnTop.size() > MAJORITY_FRAMES) recentFirstOnTop.removeFirst();
-            long firstOnTop = recentFirstOnTop.stream().filter(b -> b).count();
+            long firstOnTop = recentFirstOnTop.stream().filter(x -> x).count();
             long size = recentFirstOnTop.size();
-            // Sticky: once someone is on top, the other has to be on top for
-            // 70% of the last half second to take over. A plain majority over
-            // a third of a second still let a 0.3s split glitch through on
-            // p3_wins_p1 and reset P3's hold at 2.35s.
             if (onTop == 0) onTop = firstOnTop * 2 > size ? 1 : 2;
             else if (onTop == 1 && (size - firstOnTop) * 10 >= size * 7) onTop = 2;
             else if (onTop == 2 && firstOnTop * 10 >= size * 7) onTop = 1;
             if (onTop == 1) show2 = false; else show1 = false;
         } else {
+            // Tried: holding a pin through frames where it is not seen (start
+            // at 60% of the last half second, end at 70% absent). It held on
+            // to false pins as well as real ones -- stalemate.MOV reported a
+            // win -- and did not fix p2_win or p1_wins_p3.
             recentFirstOnTop.clear();
             onTop = 0;
         }
@@ -305,5 +320,19 @@ public final class HandSplitFollower {
             }
         }
         return highest(split, label);
+    }
+
+    /**
+     * Whether the given player's region sits right on top of a thumb tip:
+     * enough of it in the area just above the tip, within reach either side.
+     */
+    private static boolean onTopOf(WatershedSplitter.Split split, int label, Coordinate tip, int reach) {
+        int count = 0;
+        for (int y = tip.y() - reach; y < tip.y(); y++) {
+            for (int x = tip.x() - reach; x <= tip.x() + reach; x++) {
+                if (split.labelAt(x, y) == label) count++;
+            }
+        }
+        return count >= Math.max(10, reach * reach / 10);
     }
 }
