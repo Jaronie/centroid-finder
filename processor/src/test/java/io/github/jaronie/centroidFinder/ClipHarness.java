@@ -362,4 +362,115 @@ public final class ClipHarness {
                 : new TipResult(player,
                         new Coordinate(Integer.parseInt(f[i]), Integer.parseInt(f[i + 1])), source);
     }
+
+    // ------------------------------------------------- the point-tracking path
+
+    /**
+     * The two thumb tips at the start of the clip, standing in for the user's
+     * two clicks.
+     *
+     * <p>The topmost point of the hand blob on each side. At the start of a
+     * game the thumbs are raised and apart, which is the moment a person would
+     * naturally click, so this picks the same two points a click would.
+     */
+    public static Coordinate[] initialThumbTips(Path video, double at) throws Exception {
+        BufferedImage frame = null;
+        try (FrameExtractor extractor = new FrameExtractor(video.toString(), DECODE_SCALE)) {
+            for (VideoFrame candidate : extractor) {
+                if (candidate == null || candidate.image() == null) continue;
+                if (candidate.seconds() >= at) { frame = candidate.image(); break; }
+            }
+        }
+        if (frame == null) throw new IllegalStateException("no frame at " + at + "s");
+
+        List<int[]> blob = largestSkinComponent(frame);
+        if (blob.size() < 100) throw new IllegalStateException("no hand blob to click on");
+
+        int minX = Integer.MAX_VALUE, maxX = 0;
+        for (int[] p : blob) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); }
+        int middle = (minX + maxX) / 2;
+
+        int[] left = null, right = null;
+        for (int[] p : blob) {
+            if (p[0] <= middle) {
+                if (left == null || p[1] < left[1]) left = p;
+            } else if (right == null || p[1] < right[1]) {
+                right = p;
+            }
+        }
+        if (left == null || right == null) throw new IllegalStateException("only one side found");
+        return new Coordinate[] {
+                new Coordinate((int) (left[0] / DECODE_SCALE), (int) (left[1] / DECODE_SCALE)),
+                new Coordinate((int) (right[0] / DECODE_SCALE), (int) (right[1] / DECODE_SCALE))};
+    }
+
+    /**
+     * Scores a clip with the point tracker instead of the geodesic pipeline.
+     *
+     * <p>Parameters are derived by one blind rule, as everywhere else here.
+     * The unit is the distance between the two thumb tips at the start --
+     * a length the scene gives us, which scales with resolution and with how
+     * close the camera is.
+     */
+    public static Outcome scoreByPoints(String file) throws Exception {
+        Path video = clip(file);
+        double duration = durationOf(video);
+        Coordinate[] tips = initialThumbTips(video, Math.min(1.0, duration * 0.08));
+        double unit = Math.max(20, Math.hypot(tips[0].x() - tips[1].x(), tips[0].y() - tips[1].y()));
+
+        Path csv = Files.createTempFile("points-", ".csv");
+        ThumbPointPipeline.Summary summary;
+        try (FrameExtractor extractor = new FrameExtractor(video.toString(), DECODE_SCALE);
+             MultiCentroidCsvWriter writer = new MultiCentroidCsvWriter(csv, false)) {
+            summary = new ThumbPointPipeline(
+                    new ThumbPointTracker(ThumbPointTracker.Config.defaults()),
+                    GameReferee.NEUTRAL, writer, extractor.scaleX(), extractor.scaleY())
+                    .run(extractor, tips[0], tips[1]);
+        }
+
+        List<String> rows = Files.readAllLines(csv);
+        Files.deleteIfExists(csv);
+        if (rows.isEmpty()) throw new IllegalStateException("no rows written");
+
+        Verdict verdict = judgeWithUnit(rows, unit);
+        return new Outcome(verdict.winner(), verdict.wonAt(), summary.measuredFraction(),
+                unit, 0, rows.size());
+    }
+
+    private static double durationOf(Path video) throws Exception {
+        double last = 0;
+        try (FrameExtractor extractor = new FrameExtractor(video.toString(), 0.1)) {
+            for (VideoFrame frame : extractor) {
+                if (frame != null) last = frame.seconds();
+            }
+        }
+        return last;
+    }
+
+    /** As {@link #judge}, with the thumb-separation unit in place of arm width. */
+    private static Verdict judgeWithUnit(List<String> rows, double unit) {
+        List<Integer> ys = new ArrayList<>();
+        List<FrameTips> frames = new ArrayList<>();
+        for (String row : rows) {
+            String[] f = row.split(",");
+            TipResult p1 = parse(Anchor.P1, f, 1);
+            TipResult p2 = parse(Anchor.P2, f, 4);
+            frames.add(new FrameTips(Double.parseDouble(f[0]), p1, p2));
+            if (!p1.isMissing()) ys.add(p1.point().y());
+            if (!p2.isMissing()) ys.add(p2.point().y());
+        }
+        if (ys.isEmpty()) return new Verdict(null, null);
+        Collections.sort(ys);
+
+        ThumbWarReferee referee = new ThumbWarReferee(new ThumbWarReferee.Config(
+                ys.get(ys.size() / 2), unit, ThumbWarReferee.DEFAULT_PIN_HOLD,
+                Math.max(2, 0.10 * unit), ThumbWarReferee.DEFAULT_MISSING_TOLERANCE));
+
+        for (FrameTips tips : frames) {
+            GameState state = referee.judge(tips);
+            if (state == GameState.P1_WINS) return new Verdict("P1", tips.seconds());
+            if (state == GameState.P2_WINS) return new Verdict("P2", tips.seconds());
+        }
+        return new Verdict(null, null);
+    }
 }
