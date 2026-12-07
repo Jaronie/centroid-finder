@@ -47,36 +47,10 @@ public final class ThumbWarReferee implements GameReferee {
             return new Config(pinLine, pinDistance, pinHoldSeconds, leadMargin, missingTolerance, true);
         }
         double leadRelease() { return leadMargin / 2; }
-
-        /**
-         * Starting values for everything but {@code pinLine}, which is the one
-         * parameter that cannot be guessed: it is an absolute y in the source
-         * frame, so it depends on where in the shot the hands are.
-         *
-         * <p>These are **not** tuned. They are the values
-         * {@code processor/src/test/resources/thumbwar/sample-tracks.csv} is
-         * authored against, which makes them a defensible place to start and
-         * nothing more. Section 5 of {@code guide.md} replaces them in wave 4
-         * from real footage; until then a run that depends on them should say
-         * so, which is why {@code ThumbWarApp} prints what it used.
-         *
-         * <p>{@code missingTolerance} has no CLI flag in the frozen section 3.2
-         * contract, so this is the only place it comes from.
-         */
-        public static Config startingPoint(double pinLine) {
-            return new Config(pinLine, DEFAULT_PIN_DISTANCE, DEFAULT_PIN_HOLD,
-                    DEFAULT_LEAD_MARGIN, DEFAULT_MISSING_TOLERANCE);
-        }
     }
-
-    /** How close the tips must be to count as a pin, in source pixels. */
-    public static final int DEFAULT_PIN_DISTANCE = 40;
 
     /** Seconds a pin must hold to win -- the classic "1, 2, 3, 4" count. */
     public static final double DEFAULT_PIN_HOLD = 3.0;
-
-    /** The y gap at which a lead opens, in source pixels. */
-    public static final int DEFAULT_LEAD_MARGIN = 12;
 
     /** How long a missing tip reuses its last position before the state freezes. */
     public static final double DEFAULT_MISSING_TOLERANCE = 0.25;

@@ -46,10 +46,9 @@ in section 4.
 answer on 6 of the 8 normal recorded rounds. All four rounds with no winner come
 out with no winner, and two of the four win rounds name the right winner.
 
-**Important:** the hand-split approach so far runs only in the test scoreboard
-(`FootagePointVerdictTests`). The CLI (`ThumbWarApp`) still uses the older
-geodesic tracker from 2.3–2.5. Wiring the new one into the CLI is the next code
-step, and it changes what the user clicks (hands, not thumbs) — see 2.8.
+**The CLI (`ThumbWarApp`) runs the hand-split approach.** The two `--seed`
+clicks are each player's **hand**, not their thumb — see 2.8. The older
+geodesic tracker from 2.1–2.7 has been deleted from the code.
 
 **What is left:**
 
@@ -82,8 +81,8 @@ column, and a pin verdict has been observed on `thumb-war.mp4`.
 2. **The UI path.** The processor side is reachable only from the command line.
    Nothing a person clicks reaches it yet.
 
-Nothing in section 5 is tuned. Every parameter there is still a guess, and the
-`pinLine` subsection explains the one that bites.
+Most of section 5 is about the first design. The hand tracker uses only two
+referee numbers from it: the 3-second pin hold and the lead margin.
 
 ---
 
@@ -120,6 +119,9 @@ sampled colors are measurably far apart. It never carries the result on its own.
 ---
 
 ## 2. How tracking works
+
+> 2.1–2.7 describe the first design. Its code has been deleted; these sections
+> stay because they explain why it was replaced. **2.8 is what runs now.**
 
 ### 2.1 The crop is mandatory
 
@@ -284,11 +286,11 @@ thumb that pushes back up to level, without the hands coming apart, now ends
 the pin — under a plain distance test the tips are still close and the pin
 would run on to a win.
 
-### 2.8 The hand-split approach (what the scoreboard uses now)
+### 2.8 The hand-split approach (what the CLI runs)
 
 Sections 2.1–2.7 describe the first design. Testing it on real footage showed
 it breaks when the phone is handheld, when skin is in shadow, and when one thumb
-hides the other. The hand-split approach replaced it for scoring. In plain terms:
+hides the other. The hand-split approach replaced it. In plain terms:
 
 **1. The user clicks each player's hand**, not their thumb: the middle of the
 back of the hand or fist. P1 is always the left player, P2 the right.
@@ -377,21 +379,24 @@ java -jar centroidFinder.jar <video> <hexColor> <threshold> [output.csv] \
     [--start=S] [--end=E] \
     [--min-size=N] [--tip-radius=PX] \
     [--pin-line=Y] [--pin-hold=SEC] [--lead-margin=PX] [--pin-distance=PX] \
-    [--color-cue=auto|off] [--color-metric=rgb|chroma]
+    [--color-cue=auto|off] [--preview-frame=N]
 ```
 
 The four positional arguments and `--inset`/`--crop`/`--scale` already exist and
 keep working unchanged. Everything from `--seed` onward is new.
 
-`--color-metric` chooses how colour distance is measured. `rgb` is the original
-and the default, so existing commands are unaffected. `chroma` divides
-brightness out and is what makes a hand lit from one side read as one object
-instead of a lit half and a shadowed half — see section 5. **Thresholds are not
-interchangeable between the two**: on the recorded footage chroma wants roughly
-a quarter of the RGB value, so changing the metric means re-picking the
-threshold.
+**With the hand tracker (2.8):**
 
-Seeds, `--pin-line` and distances are in **full-frame source coordinates**, like
+- The `--seed` points are the middle of each player's **hand**.
+- The colour and threshold are still required but not used. Skin is found by
+  its red share instead.
+- `--crop`, `--inset`, `--min-size`, `--tip-radius`, `--pin-line` and
+  `--pin-distance` are accepted but ignored. The app lists them on stderr.
+- `--pin-hold` and `--lead-margin` are used.
+- Frames are decoded at 0.7 scale at most. A smaller `--scale` is used as given.
+- `--color-metric` was removed.
+
+Seeds and distances are in **full-frame source coordinates**, like
 `--crop`, so they survive a change to `--scale`.
 
 ### 3.3 HTTP
@@ -633,6 +638,9 @@ Four things came out of that, all now in place:
    1080×1920, so they were all about a third of what they should be.
 4. **A pin is a shape, not a proximity.** See 2.7.
 
+(2 and 3 were later dropped. The hand tracker finds skin by red share, and
+scales its distances by frame width.)
+
 **Still open, and worth knowing before tuning further:** `ThumbWarReferee` is
 terminal on the first win, so a clip containing several games can only ever
 report game one. `full_tw_tests.MP4` is exactly that clip. Judging it properly
@@ -641,8 +649,8 @@ no notion of where one game ends and the next begins.
 
 #### What the second pass found
 
-Run with `mvn test -Dtest=FootagePointVerdictTests -Dtest.groups=integration`
-in `processor/`. It needs the clips in `server/data/videos`. Two clips where
+Run with `mvn test -Dtest=FootageVerdictTests -DexcludedGroups=` in
+`processor/`. It runs each clip through the real CLI. It needs the clips in `server/data/videos`. Two clips where
 the players hide their thumbs (`hide`, `p3_hiding`) are marked as edge cases:
 shown, but not scored. `full_tw_tests.MP4` (every game in one clip) is left out.
 
@@ -687,6 +695,18 @@ Holding a pin through those short drops was tried: it also held false pins
 **Recommendation:** record more win rounds with the phone on a stand before
 tuning further. Tuning against two clips risks breaking the six that pass.
 
+#### Cleanup
+
+The CLI was switched to the hand tracker, and everything only the old tracker
+used was deleted: `MultiTargetPipeline`, `TipTracker`, `TrackedTarget`,
+`ThumbTipFinder`, `ThumbTip`, `AnchorLocator`, `Anchor` (now `Player`),
+`GeodesicField`, `BinaryMask`, `TopNComponentSelector`, `LengthScale`,
+`ChromaticityColorDistance`, and the experiments `BackgroundSubtractor`,
+`ExtremityAnchorLocator`, `ThumbPointTracker`, `ThumbPointPipeline`,
+`ThumbTipFollower`, `ThumbSplitFollower` and `TestingJavaCV`. Their tests went
+with them. The scoreboard is `FootageVerdictTests` again, and it still scores
+6/8.
+
 ---
 
 ### Wave 5 — Stretch
@@ -712,6 +732,10 @@ Only after wave 4. Pick by what the footage showed you needed.
 ---
 
 ## 5. Parameters
+
+> This section is about the first design. The hand tracker (2.8) uses only
+> `pinHold` (3 s) and `leadMargin` (frame width / 80, at least 2 px). Its own
+> sizes scale with the frame width; see `HandSplitFollower.Config.forFrame`.
 
 The last column gets filled in during wave 4, from footage.
 
@@ -831,8 +855,15 @@ crosses the margin in both directions on nothing but tip noise. A lead has to
 # Build the processor (Linux natives only; the full set is gigabytes)
 cd processor && mvn -DskipTests package -Djavacpp.platform=linux-x86_64
 
-# Processor tests
+# Processor tests (fast; skips the footage scoreboard)
 cd processor && mvn test
+
+# Footage scoreboard (needs the clips in server/data/videos; takes minutes)
+cd processor && mvn test -Dtest=FootageVerdictTests -DexcludedGroups=
+
+# Thumb-war run: click the middle of each player's hand
+java -jar processor/target/centroidFinder.jar clip.MOV C08060 60 out.csv \
+    --seed=P1:146,1028 --seed=P2:738,1192
 
 # Server: fast tests only (needs no ffmpeg, no processor jar)
 cd server && mvn test -Dtest.excludedGroups=integration

@@ -53,8 +53,7 @@ public class WatershedSplitterTests {
 
     @Test
     public void splitsTheThumbsAlongTheCrease() {
-        // Seeded at the TIPS, the way ThumbSplitFollower seeds it: the last
-        // tracked tip sits on the visible tip piece, so that piece floods first.
+        // Seeded at the tips: the visible tip piece floods first.
         BufferedImage image = pinned();
         WatershedSplitter.Split split = WatershedSplitter.split(image, new RednessShareBinarizer(),
                 0, 0, 200, 160, new Coordinate(132, 85), new Coordinate(105, 45));
@@ -68,7 +67,7 @@ public class WatershedSplitterTests {
 
     @Test
     public void aPieceCutOffFromItsSeedGoesToWhoeverReachesItMoreEasily() {
-        // Why seeds are tips and not bases: seeded at P1's BASE, the tip piece
+        // A single seed at P1's BASE is not enough: the tip piece
         // on the far side of P2's thumb is only reachable through P2's thumb
         // or the fists, and P2 gets there first. Documented, not a goal.
         WatershedSplitter.Split split = WatershedSplitter.split(pinned(), new RednessShareBinarizer(),
@@ -91,93 +90,6 @@ public class WatershedSplitterTests {
                 0, 0, 200, 160, new Coordinate(65, 85), null);
 
         assertEquals(WatershedSplitter.FIRST, split.labelAt(105, 50));
-    }
-
-    @Test
-    public void followerFindsThePinnedTipWhereTheHighestPointRuleCouldNot() {
-        // The exact failure: P1's real tip is lower than P2's thumb, so "the
-        // highest skin pixel near P1" was always P2's thumb. Searching only
-        // P1's own region finds P1's thumb instead.
-        ThumbSplitFollower follower = new ThumbSplitFollower(
-                new ThumbSplitFollower.Config(40, 60, 10));
-        follower.start(new Coordinate(130, 75), new Coordinate(105, 42));
-
-        FrameTips tips = follower.update(pinned(), 0.0);
-
-        // An upright thumb across a flat one hides the flat one in every
-        // column it covers, so there are no columns with both hands in them
-        // and the stacking check stays out of it. It does not need to: P2's
-        // tip is plainly higher, so dot heights decide it.
-        assertEquals(WatershedSplitter.NONE, follower.lastOnTop());
-        assertFalse(tips.p1().isMissing());
-        assertFalse(tips.p2().isMissing());
-        assertTrue(tips.p1().point().y() >= 70,
-                "P1's tip is on P1's flat thumb, not up on P2's: " + tips.p1().point());
-        assertTrue(tips.p2().point().y() < tips.p1().point().y(),
-                "P2 is on top, so P2's tip is higher: " + tips.p2().point() + " vs " + tips.p1().point());
-    }
-
-    /**
-     * p1_win's pin: P1's thumb lies FLAT on top of P2's, both pointing right,
-     * with P2's thumb visible underneath and its end poking out past P1's.
-     * The two tips are level, so dot heights cannot tell who is on top.
-     */
-    private static BufferedImage flatStack() {
-        BufferedImage image = new BufferedImage(220, 160, BufferedImage.TYPE_INT_RGB);
-        Graphics2D g = image.createGraphics();
-        g.setColor(WALL);
-        g.fillRect(0, 0, 220, 160);
-        g.setColor(SKIN);
-        g.fillRect(0, 110, 220, 50);                  // the fists
-        g.fillRoundRect(40, 86, 170, 26, 20, 20);     // P2's thumb, flat, underneath
-        g.fillRoundRect(20, 60, 150, 28, 20, 20);     // P1's thumb, flat, on top
-        g.fillRoundRect(170, 60, 40, 52, 20, 20);     // P2's hand rising past P1's thumb end
-        g.setColor(CREASE);
-        g.drawLine(40, 87, 168, 87);                  // where P1's thumb rests on P2's
-        g.drawLine(169, 60, 169, 112);
-        g.drawLine(0, 111, 220, 111);
-        g.dispose();
-        return image;
-    }
-
-    @Test
-    public void aThumbLyingFlatOnTheOtherIsOnTop() {
-        ThumbSplitFollower follower = new ThumbSplitFollower(
-                new ThumbSplitFollower.Config(30, 70, 8).withStacking());
-        follower.start(new Coordinate(100, 62), new Coordinate(190, 62));
-
-        FrameTips tips = follower.update(flatStack(), 0.0);
-
-        assertEquals(WatershedSplitter.FIRST, follower.lastOnTop(),
-                "P1's hand sits above P2's in the columns where both appear");
-        assertFalse(tips.p1().isMissing(), "P1, on top, stays visible");
-        assertTrue(tips.p2().isMissing(), "P2, underneath, is reported covered");
-    }
-
-    @Test
-    public void thumbsSideBySideAreNotStacked() {
-        // A stalemate: two upright thumbs touching side by side. Each column
-        // is one hand or the other, so nobody is on top.
-        BufferedImage image = new BufferedImage(200, 160, BufferedImage.TYPE_INT_RGB);
-        Graphics2D g = image.createGraphics();
-        g.setColor(WALL);
-        g.fillRect(0, 0, 200, 160);
-        g.setColor(SKIN);
-        g.fillRect(0, 100, 200, 60);
-        g.fillRoundRect(70, 30, 28, 75, 20, 20);
-        g.fillRoundRect(98, 30, 28, 75, 20, 20);
-        g.setColor(CREASE);
-        g.drawLine(98, 30, 98, 104);
-        g.dispose();
-
-        ThumbSplitFollower follower = new ThumbSplitFollower(
-                new ThumbSplitFollower.Config(30, 60, 8).withStacking());
-        follower.start(new Coordinate(84, 32), new Coordinate(112, 32));
-        FrameTips tips = follower.update(image, 0.0);
-
-        assertEquals(WatershedSplitter.NONE, follower.lastOnTop());
-        assertFalse(tips.p1().isMissing());
-        assertFalse(tips.p2().isMissing());
     }
 
     // ------------------------------------------------- loose skin guardrails
@@ -217,7 +129,7 @@ public class WatershedSplitterTests {
     public void looseReachFillsAShadowInsideTheHand() {
         WatershedSplitter.Split split = WatershedSplitter.split(handWithShadow(), new RednessShareBinarizer(),
                 0, 0, 200, 160, new Coordinate(30, 70), null, 2,
-                null, 0, new int[2], new int[2], false, Integer.MIN_VALUE, 6);
+                WatershedSplitter.NO_SIDE_SEEDS, 6);
 
         assertEquals(WatershedSplitter.FIRST, split.labelAt(65, 95), "the shadow patch is part of the hand");
     }
@@ -226,7 +138,7 @@ public class WatershedSplitterTests {
     public void looseReachTakesOnlyAFewPixelsOfWallThatTouchesTheHand() {
         WatershedSplitter.Split split = WatershedSplitter.split(handWithShadow(), new RednessShareBinarizer(),
                 0, 0, 200, 160, new Coordinate(30, 70), null, 2,
-                null, 0, new int[2], new int[2], false, Integer.MIN_VALUE, 6);
+                WatershedSplitter.NO_SIDE_SEEDS, 6);
 
         assertEquals(WatershedSplitter.NONE, split.labelAt(140, 100),
                 "20px into wall-coloured area is beyond the reach");
@@ -236,7 +148,7 @@ public class WatershedSplitterTests {
     public void looseReachNeverJumpsToThePicture() {
         WatershedSplitter.Split split = WatershedSplitter.split(handWithShadow(), new RednessShareBinarizer(),
                 0, 0, 200, 160, new Coordinate(30, 70), null, 2,
-                null, 0, new int[2], new int[2], false, Integer.MIN_VALUE, 6);
+                WatershedSplitter.NO_SIDE_SEEDS, 6);
 
         assertEquals(WatershedSplitter.NONE, split.labelAt(160, 20), "the picture does not touch the hand");
     }
@@ -245,7 +157,7 @@ public class WatershedSplitterTests {
     public void withoutLooseReachTheShadowStaysAHole() {
         WatershedSplitter.Split split = WatershedSplitter.split(handWithShadow(), new RednessShareBinarizer(),
                 0, 0, 200, 160, new Coordinate(30, 70), null, 2,
-                null, 0, new int[2], new int[2], false, Integer.MIN_VALUE, 0);
+                WatershedSplitter.NO_SIDE_SEEDS, 0);
 
         assertEquals(WatershedSplitter.NONE, split.labelAt(65, 95));
     }

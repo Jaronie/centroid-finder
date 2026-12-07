@@ -32,7 +32,6 @@ import java.util.List;
  * @param previewFrame single frame to report as JSON, or null for a full run
  * @param referee      the referee's parameters, passed through untouched
  * @param colorCue     whether the optional colour cue may be used
- * @param colorMetric  how colour distance is measured when binarizing
  */
 public record ThumbWarOptions(
         String video, int targetColor, int threshold, String outputCsv,
@@ -42,8 +41,7 @@ public record ThumbWarOptions(
         int minSize, int tipRadius,
         Integer previewFrame,
         RefereeOptions referee,
-        ColorCue colorCue,
-        ColorMetric colorMetric) {
+        ColorCue colorCue) {
 
     public static final String USAGE = """
             Usage: java -jar centroidFinder.jar <video> <hexColor> <threshold> [output.csv] \\
@@ -52,32 +50,15 @@ public record ThumbWarOptions(
                 [--start=S] [--end=E] \\
                 [--min-size=N] [--tip-radius=PX] \\
                 [--pin-line=Y] [--pin-hold=SEC] [--lead-margin=PX] [--pin-distance=PX] \\
-                [--color-cue=auto|off] [--color-metric=rgb|chroma] [--preview-frame=N]""";
+                [--color-cue=auto|off] [--preview-frame=N]""";
 
     public static final int DEFAULT_MIN_SIZE = 400;
+    public static final int DEFAULT_TIP_RADIUS = 6;
     public static final String DEFAULT_OUTPUT = "tracks.csv";
 
     /** Whether the optional colour cue may break ties. Never decides alone. */
     public enum ColorCue { AUTO, OFF }
 
-    /**
-     * How colour distance is measured when deciding what is skin.
-     *
-     * <p>{@code RGB} is {@link EuclideanColorDistance}, the original and the
-     * default, and it is right when the subject is evenly lit. {@code CHROMA}
-     * is {@link ChromaticityColorDistance}, which divides brightness out; it is
-     * what makes a hand lit from one side read as one object instead of a lit
-     * half and a shadowed half. Thresholds are NOT interchangeable between the
-     * two -- chroma wants roughly a quarter of the RGB value on the wave 4
-     * footage -- so changing this means re-picking the threshold.
-     */
-    public enum ColorMetric {
-        RGB, CHROMA;
-
-        public ColorDistanceFinder finder() {
-            return this == CHROMA ? new ChromaticityColorDistance() : new EuclideanColorDistance();
-        }
-    }
 
     /**
      * The referee's tuning. Parsed and validated here so a bad value is a 400
@@ -154,14 +135,13 @@ public record ThumbWarOptions(
         Double start = null;
         Double end = null;
         int minSize = DEFAULT_MIN_SIZE;
-        int tipRadius = ThumbTipFinder.DEFAULT_TIP_RADIUS;
+        int tipRadius = DEFAULT_TIP_RADIUS;
         Integer previewFrame = null;
         Integer pinLine = null;
         Double pinHold = null;
         Integer leadMargin = null;
         Integer pinDistance = null;
         ColorCue colorCue = ColorCue.AUTO;
-        ColorMetric colorMetric = ColorMetric.RGB;
 
         for (String arg : args) {
             if (!arg.startsWith("--")) {
@@ -192,7 +172,7 @@ public record ThumbWarOptions(
                 }
                 case "--seed" -> {
                     Seed seed = seed(value);
-                    if (seed.player().equals(Anchor.P1)) {
+                    if (seed.player().equals(Player.P1)) {
                         if (p1Seed != null) {
                             throw new IllegalArgumentException("--seed=P1 given twice.");
                         }
@@ -213,12 +193,6 @@ public record ThumbWarOptions(
                 case "--pin-hold" -> pinHold = number(name, value);
                 case "--lead-margin" -> leadMargin = wholeNumber(name, value);
                 case "--pin-distance" -> pinDistance = wholeNumber(name, value);
-                case "--color-metric" -> colorMetric = switch (value.toLowerCase()) {
-                    case "rgb" -> ColorMetric.RGB;
-                    case "chroma", "chromaticity" -> ColorMetric.CHROMA;
-                    default -> throw new IllegalArgumentException(
-                            "--color-metric must be rgb or chroma, but was " + value);
-                };
                 case "--color-cue" -> colorCue = switch (value.toLowerCase()) {
                     case "auto" -> ColorCue.AUTO;
                     case "off" -> ColorCue.OFF;
@@ -247,7 +221,7 @@ public record ThumbWarOptions(
 
         return new ThumbWarOptions(positional.get(0), targetColor, threshold, output,
                 inset, crop, scale, p1Seed, p2Seed, start, end, minSize, tipRadius, previewFrame,
-                new RefereeOptions(pinLine, pinHold, leadMargin, pinDistance), colorCue, colorMetric);
+                new RefereeOptions(pinLine, pinHold, leadMargin, pinDistance), colorCue);
     }
 
     private record Seed(String player, Coordinate point) {}
@@ -258,7 +232,7 @@ public record ThumbWarOptions(
             throw new IllegalArgumentException("--seed takes a player and a point: --seed=P1:X,Y");
         }
         String player = value.substring(0, colon).trim().toUpperCase();
-        if (!player.equals(Anchor.P1) && !player.equals(Anchor.P2)) {
+        if (!player.equals(Player.P1) && !player.equals(Player.P2)) {
             throw new IllegalArgumentException("--seed player must be P1 or P2, but was " + player);
         }
         String[] parts = value.substring(colon + 1).split(",");

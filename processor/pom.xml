@@ -11,9 +11,12 @@
     <maven.compiler.source>21</maven.compiler.source>
     <maven.compiler.target>21</maven.compiler.target>
     <!-- Default for `mvn exec:java`; override with -Dexec.mainClass=... -->
-    <exec.mainClass>io.github.jaronie.centroidFinder.TestingJavaCV</exec.mainClass>
+    <exec.mainClass>io.github.jaronie.centroidFinder.Main</exec.mainClass>
     <!-- Main-Class written into the executable jar's manifest. -->
     <jar.mainClass>io.github.jaronie.centroidFinder.Main</jar.mainClass>
+    <!-- Tests tagged "integration" (the recorded-footage scoreboard) take minutes,
+         so plain `mvn test` skips them. Run them with -DexcludedGroups= -->
+    <excludedGroups>integration</excludedGroups>
   </properties>
 
   <dependencies>

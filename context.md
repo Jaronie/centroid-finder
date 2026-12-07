@@ -16,15 +16,14 @@ wins. See `notes/goals.md` for the goal list and `guide.md` for the agreed plan 
 task split.
 
 **Status:** footage is recorded (11 clips in `server/data/videos`, gitignored).
-There are two tracking paths in `processor/`:
+The CLI (`ThumbWarApp`, reachable through `JobRunner`) runs the hand-split
+tracker (`HandSplitFollower`). The two `--seed` clicks are **hands**, not
+thumbs. It scores **6/8** on normal recorded rounds — all four no-winner rounds
+right, two of four win rounds right.
 
-- **The CLI path** (`ThumbWarApp` → `MultiTargetPipeline`): the original
-  geodesic design. Works end to end and is reachable through `JobRunner`.
-- **The hand-split path** (`HandSplitFollower`): the newer approach, and the
-  better one. It scores **6/8** on normal recorded rounds — all four no-winner
-  rounds right, two of four win rounds right. **It runs only in the test
-  scoreboard so far; it is not wired into the CLI yet.** That is the next code
-  step, and it changes the clicks from thumbs to hands.
+The older geodesic design (`MultiTargetPipeline`, `AnchorLocator`,
+`ThumbTipFinder`, `TipTracker`, ...) and the experiments after it were
+**deleted** in the cleanup. Sections 5 and 8 still mention them as history.
 
 `guide.md` 2.8 explains the hand-split path in plain language and wave 4 has
 the scoreboard and everything that was tried. The UI path is still missing.
@@ -127,8 +126,7 @@ operates on the `int[][]` mask directly, not on `Group`.
 
 | Class | Role |
 |---|---|
-| `EuclideanColorDistance` | RGB euclidean distance. The default |
-| `ChromaticityColorDistance` | distance with brightness divided out, for uneven light. `--color-metric=chroma`. **See §5** |
+| `EuclideanColorDistance` | RGB euclidean distance |
 | `DistanceImageBinarizer` | pixels within `threshold` of a target color → 1. **Performance-critical; see §5** |
 | `DfsBinaryGroupFinder` | connected components, iterative stack-based flood fill |
 | `BinarizingImageGroupFinder` | binarize → group → sort |
@@ -145,37 +143,18 @@ operates on the `int[][]` mask directly, not on `Group`.
 
 ### The two-thumb path
 
-Built in parallel with the single-target classes above, never replacing them.
-Waves 1–3 of `guide.md` are complete; see section 4 there for status.
-
 | Class | Role |
 |---|---|
-| `BinaryMask` | immutable `int[][]` + crop offset; `isForeground`, `isOnBorder`, `toFullFrame` |
-| `GeodesicField` | multi-source BFS **through** the mask, 4-connected. `UNREACHABLE = -1`, `farthestWhere`, `tipRegion`, `centroidOf` |
-| `Anchor` / `AnchorLocator` | border-contact regions, attributed to P1/P2 by the seed clicks. Scores both pairings jointly; snaps near-miss clicks |
-| `ThumbTip` / `ThumbTipFinder` | per anchor, the centroid of pixels within `tipRadius` of the geodesic maximum. **Pixel ownership is per-pixel:** a pixel belongs to whichever anchor reaches it in fewer steps |
-| `TrackedTarget` | per-thumb state: last tip, velocity, and remembered momentum |
-| `TipTracker` | velocity prediction, 2×2 pairing assignment, jump rejection, and the `SPLIT`/`MERGED`/`PREDICTED`/`MISSING` bookkeeping. **This is where P1/P2 identity is decided** |
+| `HandSplitFollower` | the tracker. Takes two **hand** clicks. Each frame: move the hand points by measured motion, split the hands, find each tip, decide pins. Reports the pinned thumb as MISSING. `lastDiag()` gives every check for a frame |
+| `WatershedSplitter` | splits touching hands: floods from seeds through skin, easiest pixels first (cost = edge strength + local darkness), so floods meet at creases. Options: seed from arm edges, loose-skin fill |
+| `RednessShareBinarizer` | skin = r/(r+g+b) in 0.405–0.50, r>g>b. `isLooseSkin` is a wider test (0.39–0.54, no g>b) used **only** for pixels grown a few px out from strict skin |
+| `Player` | the `P1`/`P2` labels |
 | `TipSource` / `GameState` / `TipResult` / `FrameTips` | the CSV's value types. `TipResult` validates that `-1,-1` ⇔ `MISSING` |
 | `GameReferee` | one method, `GameState judge(FrameTips)`. The seam to Jaron's half; `GameReferee.NEUTRAL` is the no-op |
-| `ThumbWarReferee` | Jaron's referee: lead hysteresis, pin timing, win. Pure logic, stateful across frames |
-| `TopNComponentSelector` | top N groups above a minimum size |
-| `MultiCentroidCsvWriter` | the 3.1 format. **Converts tips to source coordinates before the referee sees them** |
-| `MultiTargetPipeline` | per frame: validate → mask → anchors → tips → track → judge → write |
-| `LengthScale` | the length unit: distance thresholds as fractions of measured arm width. **See §5** |
+| `ThumbWarReferee` | Jaron's referee: lead hysteresis, pin timing, win. Pure logic, stateful across frames. The CLI uses `Config.pinningOnlyWhenCovered()`: pins come only from a MISSING (covered) thumb, never from tip heights |
+| `MultiCentroidCsvWriter` | the 3.1 format |
 | `ThumbWarOptions` / `FrameRange` / `TipJson` | CLI parsing, the `--start`/`--end` filter, preview JSON |
-| `ThumbWarApp` | the two-thumb CLI, full-clip and single-frame preview modes |
-
-### The hand-split path (newer; scoreboard only for now)
-
-| Class | Role |
-|---|---|
-| `HandSplitFollower` | the current tracker. Takes two **hand** clicks. Each frame: move the hand points by measured motion, split the hands, find each tip, decide pins. Reports the pinned thumb as MISSING. `lastDiag()` gives every check for a frame |
-| `WatershedSplitter` | splits touching hands: floods from seeds through skin, easiest pixels first (cost = edge strength + local darkness), so floods meet at creases. Options: seed from arm edges, carry-over of last frame's regions, loose-skin fill |
-| `RednessShareBinarizer` | skin = r/(r+g+b) in 0.405–0.50, r>g>b. `isLooseSkin` is a wider test (0.39–0.54, no g>b) used **only** for pixels grown a few px out from strict skin |
-| `ThumbWarReferee.Config.pinningOnlyWhenCovered()` | referee mode where pins come only from a MISSING (covered) thumb, never from tip heights |
-| `ThumbSplitFollower` | earlier version that seeds the split from the thumb tips. Kept for comparison |
-| `ThumbTipFollower`, `ThumbPointTracker`, `BackgroundSubtractor`, `ExtremityAnchorLocator`, `ChromaticityColorDistance` | tried and set aside; see `guide.md` wave 4 for why |
+| `ThumbWarApp` | the two-thumb CLI, full-clip and single-frame preview modes. Decodes at most at 0.7 scale. **Converts tips to source pixels before the referee sees them** |
 
 ### CLIs
 
@@ -190,15 +169,21 @@ java -jar centroidFinder.jar <video> <hexRRGGBB> <threshold> [out.csv] \
     --seed=P1:X,Y --seed=P2:X,Y [--start=S] [--end=E] \
     [--min-size=N] [--tip-radius=PX] \
     [--pin-line=Y] [--pin-hold=SEC] [--lead-margin=PX] [--pin-distance=PX] \
-    [--color-cue=auto|off] [--color-metric=rgb|chroma] [--preview-frame=N]
+    [--color-cue=auto|off] [--preview-frame=N]
 ```
+
+In two-thumb mode the hex colour and threshold are required but unused (skin is
+found by redness share). `--crop`, `--inset`, `--min-size`, `--tip-radius`,
+`--pin-line` and `--pin-distance` are accepted but ignored, and the app says so
+on stderr. `--pin-hold` and `--lead-margin` are used. `--color-metric` was
+removed. The `--seed` points are the middle of each player's **hand**.
 
 `Main` is the jar's entry point (`<jar.mainClass>` in `processor/pom.xml`) and
 routes on the arguments: any `--seed=` or `--preview-frame=` means thumb-war
 mode, otherwise `VideoSummaryApp`. The positional form is byte-for-byte
 unchanged, which is what keeps the existing server path working.
 
-Seeds, `--pin-line` and the distances are in **source** pixels, like `--crop`,
+Seeds and the distances are in **source** pixels, like `--crop`,
 so they survive a change to `--scale`.
 
 Hex is bare `RRGGBB`, no `#` — it goes through `Integer.parseInt(hex, 16)`.
@@ -333,30 +318,19 @@ near-tie flickers between `NEUTRAL` and `*_LEADING` every frame on nothing but
 tip noise. A lead opens at `leadMargin` and holds until the gap falls below
 about half that. 12 px / 6 px in the fixture.
 
-**The referee works in source coordinates.** `MultiTargetPipeline` converts tips
-back to source pixels *before* `referee.judge(...)`, which is what lets
-`pinLine` and `pinDistance` keep their meaning at any `--scale`. Do not add a
-scale conversion on the referee's parameters; `ThumbWarApp.refereeConfig` has
-tests asserting there is none.
+**The referee works in source coordinates.** `ThumbWarApp` converts tips
+back to source pixels *before* `referee.judge(...)`, so the referee's distances
+keep their meaning at any `--scale`. Do not add a scale conversion on the
+referee's parameters.
 
-**Distance thresholds are fractions of measured arm width, not pixels.**
-`leadMargin`, `pinDistance` and max tip speed were picked on a 568x320 clip and
-the footage is 1080x1920, so they were all about a third of what they should
-be. `LengthScale` expresses them as fractions of the width of an arm where it
-crosses the crop border -- which `AnchorLocator` already computes, since an
-anchor is exactly that run of border pixels -- so they transfer across
-resolutions and camera distances. `ThumbWarApp` measures it with a short extra
-decode pass before the run and takes the median. Do not reintroduce absolute
-pixel defaults for these.
+**Distance thresholds scale with the frame, not fixed pixels.** Early defaults
+were picked on a 568x320 clip and were a third of what the 1080x1920 footage
+needed. The CLI now derives them from the frame width (unit = width / 8). Do
+not reintroduce absolute pixel defaults.
 
-**Skin under uneven light is not separable in RGB.** On the recorded footage
-the shadowed side of the clasp -- where the thumbs are -- sits further from lit
-skin (72) than the background wall does (56), so no threshold separates them
-and masks come out with the clasp punched out. `ChromaticityColorDistance`
-divides brightness out and leaves skin at 0-4.5 against wall at 8.4-9.5. It is
-opt-in via `--color-metric=chroma` and its thresholds are NOT interchangeable
-with the RGB ones -- roughly a quarter of the value. It gets noisy on near-black
-pixels, so a very dark scene is a reason to prefer RGB.
+**Skin under uneven light is not separable in RGB distance.** Shadowed skin sat
+further from lit skin than the wall did. That is why skin is found by redness
+share (`RednessShareBinarizer`), not distance from a target colour.
 
 **A pin is a shape, not a proximity.** Testing it as one euclidean distance
 cannot tell thumbs stacked one on another from thumbs side by side at the same
@@ -369,10 +343,8 @@ several games can only ever report game one. `full_tw_tests.MP4` is such a
 clip. Nothing resets the referee between games yet, and the CSV has no notion
 of where one game ends.
 
-**Nothing in `guide.md` section 5 is tuned.** Every parameter default is a
-guess — specifically, the numbers the hand-written fixture was authored against.
-`ThumbWarApp` prints the set it used on stderr. Treat a verdict as provisional
-until wave 4 has measured these against real footage.
+**`ThumbWarApp` prints the referee settings it used on stderr.** The pin hold
+(3 s) and lead margin are the only referee numbers the hand tracker uses.
 
 **Lessons from the recorded footage (hand-split path).** Each of these cost a
 day; keep them.
@@ -400,8 +372,8 @@ day; keep them.
 
 ## 6. Testing
 
-The processor suite is at **399 tests** (2 skipped, plus the footage integration tests); the server has **79 unit**
-and **19 integration**. CI enforces a floor on both counts, so a change that
+The processor suite is at **258 tests** (1 skipped; the footage scoreboard is
+excluded by default); the server has **79 unit** and **19 integration**. CI enforces a floor on both counts, so a change that
 drops the count fails even if nothing is red.
 
 Conventions:
@@ -436,19 +408,15 @@ Conventions:
   `j()` jitter calls draw from one shared stream, so reordering them moves every
   point in the file. Hand-asserted states drifted out of agreement once already,
   which is why they are no longer hand-asserted.
-- **`FootagePointVerdictTests` is the scoreboard for the hand-split path.** Run
-  `mvn test -Dtest=FootagePointVerdictTests -Dtest.groups=integration` in
-  `processor/`. Expected results are in `thumbwar/clips.tsv` (`EDGE:` rows are
-  shown but not scored); the user's hand clicks are in `thumbwar/handclicks.tsv`.
-  Current: 6/8.
-- **`FootageVerdictTests` scores the recorded clips against what they actually
-  show**, listed in `processor/src/test/resources/thumbwar/clips.tsv`. It is
-  `@Tag("integration")` and skips when the clips are absent, since
-  `server/data/videos` is gitignored. Every parameter it uses is derived by one
-  rule applied blind to all clips (`ClipHarness`): a scoreboard built from
-  per-clip hand-tuned values would measure the tuning, and the whole reason the
-  harness exists is that the verdicts turned out to be decided by the
-  parameters rather than by the footage. P1 is always the leftmost player.
+- **`FootageVerdictTests` is the scoreboard.** It runs every recorded clip
+  through `ThumbWarApp.main` (the real CLI) via `ClipHarness` and compares the
+  winner with `thumbwar/clips.tsv` (`EDGE:` rows are shown but not scored). Hand
+  clicks come from `thumbwar/handclicks.tsv`, or are picked automatically for
+  clips not listed there. It is `@Tag("integration")`; `processor/pom.xml`
+  excludes that tag by default because the run takes minutes. Run it with
+  `mvn test -Dtest=FootageVerdictTests -DexcludedGroups=` in `processor/`.
+  It skips when the clips (gitignored) are absent. Current: 6/8. P1 is always
+  the leftmost player.
 - `server/TESTING.md` is the longer version of this section.
 
 ---
@@ -469,6 +437,12 @@ Conventions:
 ---
 
 ## 8. The current task, and the reasoning behind it
+
+> **History.** Most of this section describes the geodesic design
+> (`GeodesicField`, `AnchorLocator`, `ThumbTipFinder`, `TipTracker`,
+> `MultiTargetPipeline`). Those classes were deleted when the CLI switched to
+> the hand-split tracker; the reasoning is kept because it explains why that
+> design was dropped. The current tracker is described in `guide.md` 2.8.
 
 Full plan in `guide.md`. The parts an LLM is most likely to get wrong:
 

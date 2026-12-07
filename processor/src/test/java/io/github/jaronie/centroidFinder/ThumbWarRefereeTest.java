@@ -14,11 +14,8 @@ class ThumbWarRefereeTest {
     // ADAPT to TipResult's real constructor / factory.
     private static FrameTips at(double t, int p1y, int p2y) {
         return new FrameTips(t,
-                new TipResult(Anchor.P1, new Coordinate(300, p1y), TipSource.MERGED),
-                new TipResult(Anchor.P2, new Coordinate(320, p2y), TipSource.MERGED));
-    }
-    private static TipResult tip(Anchor who, int x, int y) {
-        throw new UnsupportedOperationException("build a MERGED/SPLIT TipResult here");
+                new TipResult(Player.P1, new Coordinate(300, p1y), TipSource.MERGED),
+                new TipResult(Player.P2, new Coordinate(320, p2y), TipSource.MERGED));
     }
 
     @Test

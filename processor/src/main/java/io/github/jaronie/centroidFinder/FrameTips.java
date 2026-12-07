@@ -18,6 +18,6 @@ public record FrameTips(double seconds, TipResult p1, TipResult p2) {
 
     /** Both tips missing, for a frame nothing could be read from. */
     public static FrameTips missing(double seconds) {
-        return new FrameTips(seconds, TipResult.missing(Anchor.P1), TipResult.missing(Anchor.P2));
+        return new FrameTips(seconds, TipResult.missing(Player.P1), TipResult.missing(Player.P2));
     }
 }

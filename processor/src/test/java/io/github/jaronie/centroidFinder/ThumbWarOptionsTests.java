@@ -195,35 +195,4 @@ public class ThumbWarOptionsTests {
         assertEquals("clip.mp4", options.video());
         assertEquals(0.5, options.scale());
     }
-
-    // --------------------------------------------------------- colour metric
-
-    @Test
-    public void defaultsToTheRgbMetricThatWasAlwaysUsed() {
-        // Existing commands must keep producing identical output, so the new
-        // metric has to be opt-in.
-        ThumbWarOptions options = parse("c.mp4", "B5825F", "80",
-                "--seed=P1:1,2", "--seed=P2:3,4");
-
-        assertEquals(ThumbWarOptions.ColorMetric.RGB, options.colorMetric());
-        assertEquals(EuclideanColorDistance.class, options.colorMetric().finder().getClass());
-    }
-
-    @Test
-    public void selectsTheChromaticityMetric() {
-        for (String spelling : new String[] {"chroma", "CHROMA", "chromaticity"}) {
-            ThumbWarOptions options = parse("c.mp4", "B5825F", "20",
-                    "--seed=P1:1,2", "--seed=P2:3,4", "--color-metric=" + spelling);
-
-            assertEquals(ThumbWarOptions.ColorMetric.CHROMA, options.colorMetric(), spelling);
-            assertEquals(ChromaticityColorDistance.class,
-                    options.colorMetric().finder().getClass(), spelling);
-        }
-    }
-
-    @Test
-    public void rejectsAnUnknownColourMetric() {
-        assertTrue(errorFrom("c.mp4", "B5825F", "80", "--color-metric=lab",
-                "--seed=P1:1,2", "--seed=P2:3,4").contains("--color-metric"));
-    }
 }

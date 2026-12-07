@@ -29,8 +29,8 @@ public class RefereePinShapeTests {
 
     private static FrameTips tips(double seconds, int x1, int y1, int x2, int y2) {
         return new FrameTips(seconds,
-                new TipResult(Anchor.P1, new Coordinate(x1, y1), TipSource.MERGED),
-                new TipResult(Anchor.P2, new Coordinate(x2, y2), TipSource.MERGED));
+                new TipResult(Player.P1, new Coordinate(x1, y1), TipSource.MERGED),
+                new TipResult(Player.P2, new Coordinate(x2, y2), TipSource.MERGED));
     }
 
     /** Holds the given geometry for two seconds -- well past the 1s pinHold. */
@@ -118,8 +118,8 @@ public class RefereePinShapeTests {
         GameState state = GameState.NEUTRAL;
         for (int i = 1; i <= 60; i++) {
             state = referee.judge(new FrameTips(i * FRAME,
-                    new TipResult(Anchor.P1, new Coordinate(200, 150), TipSource.MERGED),
-                    TipResult.missing(Anchor.P2)));
+                    new TipResult(Player.P1, new Coordinate(200, 150), TipSource.MERGED),
+                    TipResult.missing(Player.P2)));
         }
 
         assertEquals(GameState.P1_WINS, state,
@@ -137,8 +137,8 @@ public class RefereePinShapeTests {
         GameState state = GameState.NEUTRAL;
         for (int i = 1; i <= 60; i++) {
             state = referee.judge(new FrameTips(i * FRAME,
-                    new TipResult(Anchor.P1, new Coordinate(200, 60), TipSource.MERGED),
-                    TipResult.missing(Anchor.P2)));
+                    new TipResult(Player.P1, new Coordinate(200, 60), TipSource.MERGED),
+                    TipResult.missing(Player.P2)));
         }
 
         assertNotEquals(GameState.P1_WINS, state, "a departed thumb is not a pinned one");

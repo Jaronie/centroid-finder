@@ -4,7 +4,7 @@ package io.github.jaronie.centroidFinder;
  * One player's tip for one frame, as it will be written to the CSV: a
  * full-frame position and how that position was arrived at.
  *
- * @param player the player, {@link Anchor#P1} or {@link Anchor#P2}
+ * @param player the player, {@link Player#P1} or {@link Player#P2}
  * @param point  the tip in full-frame coordinates, or (-1,-1) when missing
  * @param source how the tip was resolved
  */

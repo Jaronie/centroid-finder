@@ -10,20 +10,13 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * Scores the whole recorded library against what each clip actually shows.
+ * The scoreboard: runs every recorded clip through the thumb-war CLI and
+ * compares who it says won with what the clip actually shows
+ * ({@code thumbwar/clips.tsv}).
  *
- * <p>Wave 4 is measurement, not construction, and until this existed the
- * measurement was me looking at numbers and forming an impression. The
- * impression was wrong in a specific way worth keeping in mind: the verdicts
- * were being decided by the parameters rather than by the footage, and a clip
- * of two thumbs held level for ten seconds could be made to report a winner.
- *
- * <p>So every parameter here is derived by one rule applied blind to all
- * eleven clips -- see {@link ClipHarness}. A scoreboard built from eleven
- * hand-tuned parameter sets would measure the tuning.
- *
- * <p>Tagged {@code integration}: the clips are large, gitignored, and these
- * runs take minutes.
+ * <p>Tagged {@code integration}: the clips are large and gitignored, so this
+ * skips when they are absent. Run it from {@code processor/} with
+ * {@code mvn test -Dtest=FootageVerdictTests -Dtest.groups=integration}.
  */
 @Tag("integration")
 public class FootageVerdictTests {
@@ -47,64 +40,45 @@ public class FootageVerdictTests {
         return results;
     }
 
-    private static void report(List<Scored> results) {
-        System.out.println();
-        System.out.printf("%-22s %-8s %-8s %-7s %-9s %s%n",
-                "clip", "expected", "got", "won at", "measured", "");
-        for (Scored s : results) {
-            ClipHarness.Outcome o = s.outcome();
-            System.out.printf("%-22s %-8s %-8s %-7s %-9s %s%s%n",
-                    s.expectation().file(), s.expectation().expected(), o.winnerOrNone(),
-                    o.wonAt() == null ? "-" : String.format("%.1fs", o.wonAt()),
-                    String.format("%.0f%%", 100 * o.measured()),
-                            (s.correct() ? "OK" : "WRONG") + (s.expectation().edgeCase() ? "  (edge case, not scored)" : ""),
-                    o.confident() ? "" : "  [thin data]");
-        }
-        long scored = results.stream().filter(s -> !s.expectation().edgeCase()).count();
-        long right = results.stream().filter(s -> !s.expectation().edgeCase() && s.correct()).count();
-        System.out.printf("%nscore: %d/%d (edge cases not counted)%n%n", right, scored);
-    }
-
     @Test
-    public void scoresEveryClipAgainstWhatItActuallyShows() {
+    public void scoresEveryRecordedClip() {
         assumeTrue(ClipHarness.footageAvailable(), "recorded clips are not present");
         List<Scored> results = runAll();
         assumeTrue(!results.isEmpty(), "no clips could be read");
 
-        report(results);
+        System.out.println();
+        System.out.printf("%-22s %-10s %-6s %-8s %-9s %s%n",
+                "clip", "expected", "got", "won at", "measured", "");
+        for (Scored s : results) {
+            ClipHarness.Outcome o = s.outcome();
+            System.out.printf("%-22s %-10s %-6s %-8s %-9s %s%n",
+                    s.expectation().file(), s.expectation().expected(), o.winnerOrNone(),
+                    o.wonAt() == null ? "-" : String.format("%.1fs", o.wonAt()),
+                    String.format("%.0f%%", 100 * o.measured()),
+                    (s.correct() ? "OK" : "WRONG")
+                            + (s.expectation().edgeCase() ? "  (edge case, not scored)" : ""));
+        }
+        long scored = results.stream().filter(s -> !s.expectation().edgeCase()).count();
+        long right = results.stream().filter(s -> !s.expectation().edgeCase() && s.correct()).count();
+        System.out.printf("%nscore: %d/%d (edge cases not counted)%n%n", right, scored);
 
-        // The floor, not the goal. It exists so that a change which quietly
-        // breaks verdict accuracy fails here instead of being noticed months
-        // later; raise it as tuning improves rather than leaving it slack.
-        long right = results.stream().filter(Scored::correct).count();
-        assertTrue(right >= Math.min(5, results.size()),
-                "verdict accuracy dropped to " + right + "/" + results.size());
+        // A floor, so a change that quietly breaks verdicts fails here. Raise
+        // it as the tracker improves.
+        assertTrue(right >= Math.min(6, scored), "verdict accuracy dropped to " + right + "/" + scored);
     }
 
     @Test
-    public void neverInventsAWinnerForAClipThatHasNone() {
-        // The assertion that matters most. A missed win is a tuning problem; a
-        // win reported for a stalemate is the system being confidently wrong,
-        // which is what a referee must never do. This is the regression guard
-        // for the pin-shape fix -- before it, stalemate.MOV could report a win.
+    public void neverNamesAWinnerForARoundWithNone() {
+        // The worst mistake a referee can make. Edge cases are left out.
         assumeTrue(ClipHarness.footageAvailable(), "recorded clips are not present");
 
         List<String> invented = new ArrayList<>();
-        for (ClipHarness.Expectation expectation : ClipHarness.expectations()) {
-            if (!expectation.expectsNoWinner() || !ClipHarness.has(expectation.file())) {
-                continue;
-            }
-            try {
-                ClipHarness.Outcome outcome = ClipHarness.score(expectation.file());
-                if (outcome.winner() != null) {
-                    invented.add(String.format("%s reported %s at %.1fs",
-                            expectation.file(), outcome.winner(), outcome.wonAt()));
-                }
-            } catch (Exception e) {
-                System.out.printf("%s could not be scored: %s%n", expectation.file(), e);
+        for (Scored s : runAll()) {
+            if (s.expectation().edgeCase() || !"NONE".equals(s.expectation().verdict())) continue;
+            if (s.outcome().winner() != null) {
+                invented.add(s.expectation().file() + " -> " + s.outcome().winner());
             }
         }
-
-        assertTrue(invented.isEmpty(), "a winner was declared for clips that have none: " + invented);
+        assertTrue(invented.isEmpty(), "a winner was named for rounds with none: " + invented);
     }
 }

@@ -20,8 +20,8 @@ public class MultiCentroidCsvWriterTests {
     private static FrameTips frame(double seconds, int x1, int y1, TipSource s1,
                                    int x2, int y2, TipSource s2) {
         return new FrameTips(seconds,
-                new TipResult(Anchor.P1, new Coordinate(x1, y1), s1),
-                new TipResult(Anchor.P2, new Coordinate(x2, y2), s2));
+                new TipResult(Player.P1, new Coordinate(x1, y1), s1),
+                new TipResult(Player.P2, new Coordinate(x2, y2), s2));
     }
 
     @Test
@@ -52,8 +52,8 @@ public class MultiCentroidCsvWriterTests {
         Path file = folder.resolve("tracks.csv");
         try (MultiCentroidCsvWriter writer = new MultiCentroidCsvWriter(file, false)) {
             writer.write(new FrameTips(6.907,
-                    TipResult.missing(Anchor.P1),
-                    new TipResult(Anchor.P2, new Coordinate(306, 93), TipSource.MERGED)),
+                    TipResult.missing(Player.P1),
+                    new TipResult(Player.P2, new Coordinate(306, 93), TipSource.MERGED)),
                     GameState.P2_PINNING);
             writer.writeMissing(6.940, GameState.P2_PINNING);
         }
@@ -95,9 +95,9 @@ public class MultiCentroidCsvWriterTests {
         // The -1,-1 convention and the MISSING marker have to agree, or the
         // frontend cannot trust either of them.
         assertThrows(IllegalArgumentException.class,
-                () -> new TipResult(Anchor.P1, new Coordinate(10, 10), TipSource.MISSING));
+                () -> new TipResult(Player.P1, new Coordinate(10, 10), TipSource.MISSING));
         assertThrows(IllegalArgumentException.class,
-                () -> new TipResult(Anchor.P1, TipResult.NONE, TipSource.MERGED));
+                () -> new TipResult(Player.P1, TipResult.NONE, TipSource.MERGED));
     }
 
     @Test

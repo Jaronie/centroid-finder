@@ -10,8 +10,8 @@ public class TipJsonTests {
 
     private static FrameTips tips() {
         return new FrameTips(1.234,
-                new TipResult(Anchor.P1, new Coordinate(304, 163), TipSource.MERGED),
-                new TipResult(Anchor.P2, new Coordinate(307, 93), TipSource.MERGED));
+                new TipResult(Player.P1, new Coordinate(304, 163), TipSource.MERGED),
+                new TipResult(Player.P2, new Coordinate(307, 93), TipSource.MERGED));
     }
 
     @Test
@@ -28,8 +28,8 @@ public class TipJsonTests {
         // say the tip was not found, and a UI that reads -1 as a position
         // would draw a marker in the corner of the frame.
         String json = TipJson.of(0, new FrameTips(0.0,
-                TipResult.missing(Anchor.P1),
-                new TipResult(Anchor.P2, new Coordinate(10, 20), TipSource.SPLIT)), false);
+                TipResult.missing(Player.P1),
+                new TipResult(Player.P2, new Coordinate(10, 20), TipSource.SPLIT)), false);
 
         assertTrue(json.contains("\"p1\":{\"found\":false,\"src\":\"MISSING\"}"), json);
         assertFalse(json.contains("-1"), json);

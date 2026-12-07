@@ -56,8 +56,8 @@ public class SampleTracksRefereeTests {
             while ((line = reader.readLine()) != null) {
                 String[] f = line.split(",", -1);
                 rows.add(new Row(Double.parseDouble(f[0]),
-                        tip(Anchor.P1, f[1], f[2], f[3]),
-                        tip(Anchor.P2, f[4], f[5], f[6]),
+                        tip(Player.P1, f[1], f[2], f[3]),
+                        tip(Player.P2, f[4], f[5], f[6]),
                         GameState.valueOf(f[7])));
             }
         }
