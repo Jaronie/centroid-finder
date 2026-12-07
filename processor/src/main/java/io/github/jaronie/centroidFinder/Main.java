@@ -1,5 +1,8 @@
 package io.github.jaronie.centroidFinder;
 
+import io.github.jaronie.centroidFinder.app.ThumbWarApp;
+import io.github.jaronie.centroidFinder.app.VideoSummaryApp;
+
 /**
  * The jar's entry point, which picks between the one-target and two-thumb apps.
  *

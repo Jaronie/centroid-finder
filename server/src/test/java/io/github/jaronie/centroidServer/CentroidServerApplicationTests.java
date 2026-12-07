@@ -143,9 +143,9 @@ class CentroidServerApplicationTests {
         // The assignment forbids graph-search logic in the server. Omitting the
         // Maven dependency is what enforces it; this test makes a well-meaning
         // future "just add the dependency" impossible to do quietly.
-        assertThat(classExists("io.github.jaronie.centroidFinder.VideoPipeline")).isFalse();
-        assertThat(classExists("io.github.jaronie.centroidFinder.DfsBinaryGroupFinder")).isFalse();
-        assertThat(classExists("io.github.jaronie.centroidFinder.Group")).isFalse();
+        assertThat(classExists("io.github.jaronie.centroidFinder.video.VideoPipeline")).isFalse();
+        assertThat(classExists("io.github.jaronie.centroidFinder.image.DfsBinaryGroupFinder")).isFalse();
+        assertThat(classExists("io.github.jaronie.centroidFinder.image.Group")).isFalse();
     }
 
     private static boolean classExists(String name) {

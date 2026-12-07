@@ -116,15 +116,15 @@ centroid-finder/
 │       ├── main/
 │       │   ├── README.md           # README containing course assignment guidelines
 │       │   └── java/io/github/jaronie/centroidFinder/
-│       │       ├── ImageSummaryApp.java
-│       │       ├── VideoSummaryApp.java
-│       │       ├── VideoPipeline.java
-│       │       ├── FrameExtractor.java
-│       │       ├── ...processing classes
-│       │       └── ...image/video helper classes
+│       │       ├── Main.java           # jar entry point
+│       │       ├── app/                # command-line apps (video, image, thumb war)
+│       │       ├── image/              # colour matching and finding groups in one image
+│       │       ├── video/              # reading frames and the single-target video run
+│       │       ├── tracking/           # the thumb tracker (hand split)
+│       │       └── game/               # thumb-war results, referee and CSV
 │       └── test/
 │           └── java/io/github/jaronie/centroidFinder/
-│               └── ...processor tests
+│               └── ...processor tests, in the same sub-folders
 ├── server/                         # Spring Boot HTTP API Maven module
 │   ├── pom.xml
 │   ├── TESTING.md

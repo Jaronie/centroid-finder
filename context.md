@@ -96,7 +96,17 @@ need, and rebuilding takes minutes.
 
 ## 3. Processor API
 
-All in `io.github.jaronie.centroidFinder`.
+Under `io.github.jaronie.centroidFinder`, split by job. Tests sit in the same
+sub-package as the class they test.
+
+| Package | What is in it |
+|---|---|
+| (root) | `Main`, the jar's entry point |
+| `app` | the command-line apps: `VideoSummaryApp`, `ImageSummaryApp`, `ThumbWarApp`, `ThumbWarOptions`, `TipJson` |
+| `image` | single-image colour finding: `Coordinate`, `Group`, the colour distance, binarizers, group finders and their crop/scale wrappers, `LargestComponentSelector` |
+| `video` | frames and the single-target video run: `VideoFrame`, `FrameExtractor`, `FrameValidator`, `FrameRange`, `VideoPipeline`, `CentroidCsvWriter` |
+| `tracking` | the thumb tracker: `HandSplitFollower`, `WatershedSplitter`, `RednessShareBinarizer` |
+| `game` | thumb-war results and judging: `Player`, `TipSource`, `TipResult`, `FrameTips`, `GameState`, `GameReferee`, `ThumbWarReferee`, `MultiCentroidCsvWriter` |
 
 ### Interfaces
 
