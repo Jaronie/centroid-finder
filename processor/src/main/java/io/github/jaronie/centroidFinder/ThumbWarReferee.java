@@ -156,7 +156,13 @@ public final class ThumbWarReferee implements GameReferee {
             boolean firstVisible = seen1 != null;
             Point visible = firstVisible ? seen1 : seen2;
             Point lastLost = firstVisible ? m2.last : m1.last;
-            if (coveredBy(lastLost, visible)) {
+            // In covered-only mode the tracker has already decided that the
+            // hidden thumb is underneath the visible one, so trust it. The
+            // check below looks at where the hidden thumb was LAST SHOWN,
+            // and with a tracker that hides a thumb as soon as both are down,
+            // that can be from seconds earlier when it was still raised --
+            // on p3_wins_p1 it was, and no pin ever started.
+            if (cfg.pinOnlyWhenCovered() || coveredBy(lastLost, visible)) {
                 return pinBy(firstVisible ? Side.P1 : Side.P2, t);
             }
             // Not covered -- it left the frame, or the mask dropped it

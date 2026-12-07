@@ -113,9 +113,28 @@ public final class HandSplitFollower {
         // Both down: the one underneath is reported covered, which the
         // referee counts as pinned by the other. "Underneath" is the lower tip
         // in the frame.
+        // Who is on top is decided over the last third of a second by
+        // majority, not frame by frame: the split occasionally hands a piece
+        // of one thumb to the other player for a single frame, and on
+        // p3_wins_p1 that flipped the lower tip every few frames, each flip
+        // resetting the pinner's hold clock.
         boolean show1 = tip1 != null, show2 = tip2 != null;
         if (show1 && show2 && lowered1 && lowered2) {
-            if (tip1.y() > tip2.y()) show1 = false; else show2 = false;
+            recentFirstOnTop.addLast(tip1.y() < tip2.y());
+            while (recentFirstOnTop.size() > MAJORITY_FRAMES) recentFirstOnTop.removeFirst();
+            long firstOnTop = recentFirstOnTop.stream().filter(b -> b).count();
+            long size = recentFirstOnTop.size();
+            // Sticky: once someone is on top, the other has to be on top for
+            // 70% of the last half second to take over. A plain majority over
+            // a third of a second still let a 0.3s split glitch through on
+            // p3_wins_p1 and reset P3's hold at 2.35s.
+            if (onTop == 0) onTop = firstOnTop * 2 > size ? 1 : 2;
+            else if (onTop == 1 && (size - firstOnTop) * 10 >= size * 7) onTop = 2;
+            else if (onTop == 2 && firstOnTop * 10 >= size * 7) onTop = 1;
+            if (onTop == 1) show2 = false; else show1 = false;
+        } else {
+            recentFirstOnTop.clear();
+            onTop = 0;
         }
         return new FrameTips(seconds,
                 show1 ? new TipResult(Anchor.P1, tip1, TipSource.MERGED) : TipResult.missing(Anchor.P1),
@@ -125,6 +144,12 @@ public final class HandSplitFollower {
     /** Each player's thumb height above their hand, over the clip so far. */
     private final Baseline rise1 = new Baseline(), rise2 = new Baseline();
     private boolean lowered1, lowered2;
+
+    /** Frames looked back over when deciding who is on top: about half a second. */
+    private static final int MAJORITY_FRAMES = 15;
+    /** Who is on top while both thumbs are down: 0 undecided, 1 P1, 2 P2. */
+    private int onTop;
+    private final java.util.ArrayDeque<Boolean> recentFirstOnTop = new java.util.ArrayDeque<>();
 
     /** Down once under 70% of the raised height; back up again above 80%. */
     private static boolean lowered(boolean was, double rise, Baseline raised) {
