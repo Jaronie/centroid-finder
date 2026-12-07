@@ -15,12 +15,19 @@ exposes it over HTTP.
 wins. See `notes/goals.md` for the goal list and `guide.md` for the agreed plan and
 task split.
 
-**Status:** the processor half is built and green end to end — mask → geodesic
-tips → tracker → referee → CSV, driven by the `ThumbWarApp` CLI and reachable
-through `JobRunner`. Waves 1–3 of `guide.md` are done on the imaging side. The
-two things outstanding are **footage** (nothing is tuned, and wave 4 is pure
-measurement) and **the UI path** (the processor is reachable only from the
-command line). `guide.md`'s "Where it stands" table is the live version.
+**Status:** footage is recorded (11 clips in `server/data/videos`, gitignored).
+There are two tracking paths in `processor/`:
+
+- **The CLI path** (`ThumbWarApp` → `MultiTargetPipeline`): the original
+  geodesic design. Works end to end and is reachable through `JobRunner`.
+- **The hand-split path** (`HandSplitFollower`): the newer approach, and the
+  better one. It scores **6/8** on normal recorded rounds — all four no-winner
+  rounds right, two of four win rounds right. **It runs only in the test
+  scoreboard so far; it is not wired into the CLI yet.** That is the next code
+  step, and it changes the clicks from thumbs to hands.
+
+`guide.md` 2.8 explains the hand-split path in plain language and wave 4 has
+the scoreboard and everything that was tried. The UI path is still missing.
 
 Two people work on this. **Seadrah owns `processor/`** (plus `JobRunner`, which
 builds the CLI command). **Jaron owns the server endpoints, the UI, and
@@ -158,6 +165,17 @@ Waves 1–3 of `guide.md` are complete; see section 4 there for status.
 | `LengthScale` | the length unit: distance thresholds as fractions of measured arm width. **See §5** |
 | `ThumbWarOptions` / `FrameRange` / `TipJson` | CLI parsing, the `--start`/`--end` filter, preview JSON |
 | `ThumbWarApp` | the two-thumb CLI, full-clip and single-frame preview modes |
+
+### The hand-split path (newer; scoreboard only for now)
+
+| Class | Role |
+|---|---|
+| `HandSplitFollower` | the current tracker. Takes two **hand** clicks. Each frame: move the hand points by measured motion, split the hands, find each tip, decide pins. Reports the pinned thumb as MISSING. `lastDiag()` gives every check for a frame |
+| `WatershedSplitter` | splits touching hands: floods from seeds through skin, easiest pixels first (cost = edge strength + local darkness), so floods meet at creases. Options: seed from arm edges, carry-over of last frame's regions, loose-skin fill |
+| `RednessShareBinarizer` | skin = r/(r+g+b) in 0.405–0.50, r>g>b. `isLooseSkin` is a wider test (0.39–0.54, no g>b) used **only** for pixels grown a few px out from strict skin |
+| `ThumbWarReferee.Config.pinningOnlyWhenCovered()` | referee mode where pins come only from a MISSING (covered) thumb, never from tip heights |
+| `ThumbSplitFollower` | earlier version that seeds the split from the thumb tips. Kept for comparison |
+| `ThumbTipFollower`, `ThumbPointTracker`, `BackgroundSubtractor`, `ExtremityAnchorLocator`, `ChromaticityColorDistance` | tried and set aside; see `guide.md` wave 4 for why |
 
 ### CLIs
 
@@ -356,11 +374,33 @@ guess — specifically, the numbers the hand-written fixture was authored agains
 `ThumbWarApp` prints the set it used on stderr. Treat a verdict as provisional
 until wave 4 has measured these against real footage.
 
+**Lessons from the recorded footage (hand-split path).** Each of these cost a
+day; keep them.
+
+- **The phone was handheld.** Anything that assumes the frames line up -- a
+  learned background, a fixed pin line, a fixed crop -- breaks.
+- **Skin is not one colour.** Use the redness share band, not distance from a
+  target colour. Shadowed skin often fails even the band (blue >= green), so
+  holes are filled with the loose test, grown only a few pixels from real skin.
+- **Grow each hand from the hand, not the thumb.** Seeds at the tips sit a few
+  pixels apart during a pin, and the split then follows any nearby wrinkle.
+- **"Tracked on 99% of frames" can be false.** Template tracking held high
+  confidence while drifting onto the other hand. Look at rendered frames.
+- **The pinned thumb is mostly hidden.** Its "highest point" becomes its
+  knuckle, nearly as high as a raised thumb. This is why two win rounds fail.
+- **Judge "down" against each player's own raised thumb**, not a line in the
+  frame. Hands move hundreds of pixels during a game.
+- **Decisions need memory.** Who is on top is decided over half a second, or a
+  single bad frame flips the pinner and restarts the 3-second count. But
+  holding a *pin* through gaps also held false pins -- do not do that.
+- **"Other hand on top of your tip" cannot decide a pin alone.** In clasped
+  hands it is true most of the time even with no pin (97% of `dance.MOV`).
+
 ---
 
 ## 6. Testing
 
-The processor suite is at **362 tests** (2 skipped, plus the footage integration tests); the server has **79 unit**
+The processor suite is at **399 tests** (2 skipped, plus the footage integration tests); the server has **79 unit**
 and **19 integration**. CI enforces a floor on both counts, so a change that
 drops the count fails even if nothing is red.
 
@@ -396,6 +436,11 @@ Conventions:
   `j()` jitter calls draw from one shared stream, so reordering them moves every
   point in the file. Hand-asserted states drifted out of agreement once already,
   which is why they are no longer hand-asserted.
+- **`FootagePointVerdictTests` is the scoreboard for the hand-split path.** Run
+  `mvn test -Dtest=FootagePointVerdictTests -Dtest.groups=integration` in
+  `processor/`. Expected results are in `thumbwar/clips.tsv` (`EDGE:` rows are
+  shown but not scored); the user's hand clicks are in `thumbwar/handclicks.tsv`.
+  Current: 6/8.
 - **`FootageVerdictTests` scores the recorded clips against what they actually
   show**, listed in `processor/src/test/resources/thumbwar/clips.tsv`. It is
   `@Tag("integration")` and skips when the clips are absent, since

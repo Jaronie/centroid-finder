@@ -36,6 +36,31 @@ in section 4.
 
 | Wave | Seadrah (`processor/`) | Jaron (server, UI, rules) |
 |---|---|---|
+| 0 — contracts | done | footage recorded (11 clips) |
+| 1 — find the tips | done | referee done; seed picker and `/sample` outstanding |
+| 2 — track them | done | plots and verdict display outstanding |
+| 3 — wire it up | done | preview endpoint, `ProcessController`, UI outstanding |
+| 4 — tune | in progress: 6/8 on normal rounds | — |
+
+**What works now:** a new tracker, the hand-split approach (2.8), gets the right
+answer on 6 of the 8 normal recorded rounds. All four rounds with no winner come
+out with no winner, and two of the four win rounds name the right winner.
+
+**Important:** the hand-split approach so far runs only in the test scoreboard
+(`FootagePointVerdictTests`). The CLI (`ThumbWarApp`) still uses the older
+geodesic tracker from 2.3–2.5. Wiring the new one into the CLI is the next code
+step, and it changes what the user clicks (hands, not thumbs) — see 2.8.
+
+**What is left:**
+
+1. **Two win rounds** (`p2_win`, `p1_wins_p3`) still come out with no winner.
+   Both have the phone moving partway through. See wave 4.
+2. **More footage, on a stand.** A fixed phone removes the zoom and pan that
+   hurt both of those clips, and more win rounds make it clear whether a change
+   really helps.
+3. **The UI path.** Nothing a person clicks reaches the processor yet.
+
+---|---|---|
 | 0 — contracts | done | footage **not recorded** |
 | 1 — find the tips | done | referee done; seed picker and `/sample` outstanding |
 | 2 — track them | done | plots and verdict display outstanding |
@@ -258,6 +283,59 @@ This also gives a pin a way to break that it did not have before. A pinned
 thumb that pushes back up to level, without the hands coming apart, now ends
 the pin — under a plain distance test the tips are still close and the pin
 would run on to a win.
+
+### 2.8 The hand-split approach (what the scoreboard uses now)
+
+Sections 2.1–2.7 describe the first design. Testing it on real footage showed
+it breaks when the phone is handheld, when skin is in shadow, and when one thumb
+hides the other. The hand-split approach replaced it for scoring. In plain terms:
+
+**1. The user clicks each player's hand**, not their thumb: the middle of the
+back of the hand or fist. P1 is always the left player, P2 the right.
+
+**2. Find the skin.** A pixel is skin if its red share — red divided by
+red + green + blue — is between 0.405 and 0.50. Brightness cancels out of that
+ratio, so it works in shadow and for different skin tones. The beige wall sits
+near 0.37 and the orange picture above 0.50. Some shadowed skin still fails
+this, so a looser test fills those holes, but only by growing a few pixels out
+from skin that already passed. That stops it spreading onto the wall or the
+picture. (`RednessShareBinarizer`)
+
+**3. Split the hands apart** with a "watershed". Each player's colour floods
+outward from their hand click and from where their arm enters the edge of the
+area (left edge for P1, right edge for P2). It spreads through easy, smooth skin
+first and is slowed by edges and dark lines. The two floods meet at the crease
+between the hands. Growing from the hands rather than the thumbs matters: a
+thumb joins its own hand through smooth skin but only touches the other thumb
+across a crease. (`WatershedSplitter`, `HandSplitFollower`)
+
+**4. Follow the hands as they move.** Each frame, it measures how far each
+hand shifted and moves that hand's click point with it.
+
+**5. Each thumb tip** is the highest point of that player's area, close to
+where the tip was last frame — a tip cannot jump across the frame in a
+thirtieth of a second.
+
+**6. Decide if it is a pin.** For each player, measure how high the thumb tip
+is above their own hand, and compare it with how high it is when raised. A
+thumb is "down" below 70% of its raised height (and back "up" above 80%). It is
+a pin when:
+- both thumbs are down — the lower tip is the one pinned; or
+- one thumb is down and the other player's hand is right on top of it.
+
+Measuring against each player's own hand means the hands can move anywhere in
+the frame. A plain lead with thumbs up never counts as a pin.
+
+**7. Who is on top** is decided over the last half second, not one frame, and
+it only switches if the other player has been on top for 70% of that time. One
+bad frame cannot flip it.
+
+**8. The pinned thumb is reported as hidden** in the CSV. The referee, set to
+`pinningOnlyWhenCovered`, counts a pin only from that, and a player who holds a
+pin for 3 seconds wins. The CSV format did not change.
+
+**What the user would see:** two dots on the thumb tips. While a pin is held,
+the pinned player's dot disappears.
 
 ---
 
@@ -560,6 +638,54 @@ terminal on the first win, so a clip containing several games can only ever
 report game one. `full_tw_tests.MP4` is exactly that clip. Judging it properly
 needs the referee reset between games, and nothing does that yet — the CSV has
 no notion of where one game ends and the next begins.
+
+#### What the second pass found
+
+Run with `mvn test -Dtest=FootagePointVerdictTests -Dtest.groups=integration`
+in `processor/`. It needs the clips in `server/data/videos`. Two clips where
+the players hide their thumbs (`hide`, `p3_hiding`) are marked as edge cases:
+shown, but not scored. `full_tw_tests.MP4` (every game in one clip) is left out.
+
+Result with the hand-split approach and the user's hand clicks
+(`handclicks.tsv`):
+
+| clip | expected | got |
+|---|---|---|
+| p1_win | P1 | P1 at 4.3s — right |
+| p3_wins_p1 | P2 | P2 at 3.9s — right |
+| p2_win | P2 | no winner — wrong |
+| p1_wins_p3 | P1 | no winner — wrong |
+| stalemate, p3_stalemate, dance, twist_separate | none | none — right |
+
+**Things tried along the way, in order**, so nobody repeats them:
+
+| Tried | Result |
+|---|---|
+| Geodesic tracker (2.3) with a colour distance | 6/10, but only by never naming a winner |
+| Following a patch of the thumb's image frame to frame | drifted onto the other hand while reporting high confidence |
+| Re-finding the tip each frame near the last one | the skin mask did not contain the thumbs |
+| Learning the background (empty wall) | the phone was handheld, so the frames do not line up |
+| Splitting from the thumb tips | the split followed wrinkles inside one thumb |
+| **Splitting from the hands** | the split holds; this is the current approach |
+| Pin = both tips below a fixed line | the hands move up and down the frame, so pins kept breaking |
+| Pin = one thumb lower for 3s | four false wins |
+| **Pin = thumbs down against their own raised height** | current |
+| Tip = farthest point along the hand | jumpier than the highest point; left off |
+
+**Why the two win rounds still fail:**
+
+- `p2_win`: the phone moves closer partway through. The split now holds (after
+  the shadow fill), but the winner presses without lowering their own thumb
+  much, and the pinned thumb's highest point is its knuckle, so the pin keeps
+  dropping out for a frame or two. Each drop restarts the 3-second count.
+- `p1_wins_p3`: the same knuckle problem during the pin, and afterwards the
+  phone pans up to the orange picture.
+
+Holding a pin through those short drops was tried: it also held false pins
+(`stalemate` reported a win), so it is off.
+
+**Recommendation:** record more win rounds with the phone on a stand before
+tuning further. Tuning against two clips risks breaking the six that pass.
 
 ---
 
