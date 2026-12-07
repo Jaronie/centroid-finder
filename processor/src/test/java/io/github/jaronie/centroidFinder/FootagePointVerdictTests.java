@@ -28,14 +28,14 @@ public class FootagePointVerdictTests {
     }
 
     @Test
-    public void scoresEveryClipByFollowingTheThumbTips() {
+    public void scoresEveryClipByRefindingTheThumbTips() {
         assumeTrue(ClipHarness.footageAvailable(), "recorded clips are not present");
 
         List<Scored> results = new ArrayList<>();
         for (ClipHarness.Expectation expectation : ClipHarness.expectations()) {
             if (!ClipHarness.has(expectation.file())) continue;
             try {
-                results.add(new Scored(expectation, ClipHarness.scoreByPoints(expectation.file())));
+                results.add(new Scored(expectation, ClipHarness.scoreByFollowing(expectation.file())));
             } catch (Exception e) {
                 System.out.printf("%-22s FAILED TO RUN: %s%n", expectation.file(), e);
             }
@@ -54,7 +54,7 @@ public class FootagePointVerdictTests {
                     s.correct() ? "OK" : "WRONG");
         }
         long right = results.stream().filter(Scored::correct).count();
-        System.out.printf("%npoint-tracking score: %d/%d%n%n", right, results.size());
+        System.out.printf("%nre-find score: %d/%d%n%n", right, results.size());
 
         // No floor asserted yet: this run exists to produce the number that
         // decides whether the approach replaces the geodesic one. Putting a

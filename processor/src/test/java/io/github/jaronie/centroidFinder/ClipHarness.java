@@ -473,4 +473,92 @@ public final class ClipHarness {
         }
         return new Verdict(null, null);
     }
+
+    // ---------------------------------------------- the re-find-each-frame path
+
+    /**
+     * Scores a clip by re-finding both tips every frame near where they were.
+     *
+     * <p>Uses the same chroma mask and the same derived crop as the geodesic
+     * path, so the only thing that differs is how the tips are found. One
+     * variable at a time: if the score moves, it moved because of that.
+     */
+    public static Outcome scoreByFollowing(String file) throws Exception {
+        Path video = clip(file);
+        Setup setup = derive(video);
+        int threshold = 16;
+        // No crop. The derived crop is fitted to one frame's hand blob and the
+        // thumbs are routinely outside it in other frames -- on p2_win the
+        // crop starts at y=718 while the tips sit at y=600. The follower only
+        // ever looks in a small box around the last position, so a crop buys
+        // nothing and silently throws the thumbs away when it misses.
+        ImageBinarizer binarizer = new DistanceImageBinarizer(
+                new ChromaticityColorDistance(), setup.target(), threshold);
+
+        double duration = durationOf(video);
+        Coordinate[] tips = initialThumbTips(video, Math.min(1.0, duration * 0.08));
+        double unit = Math.max(20,
+                Math.hypot(tips[0].x() - tips[1].x(), tips[0].y() - tips[1].y()));
+
+        Path csv = Files.createTempFile("follow-", ".csv");
+        int rowsWritten = 0, both = 0;
+        try (FrameExtractor extractor = new FrameExtractor(video.toString(), DECODE_SCALE);
+             MultiCentroidCsvWriter writer = new MultiCentroidCsvWriter(csv, false)) {
+
+            // The search box has to be small relative to the gap between the
+            // two thumbs, or both boxes cover the same pixels and the two tips
+            // collapse onto one point every frame. At 0.35 decode the thumbs
+            // are only ~35px apart, so a fixed 22px radius overlapped badly.
+            double decodedUnit = unit * extractor.scaleX();
+            int searchRadius = Math.max(4, (int) Math.round(decodedUnit * 0.30));
+            int minSeparation = Math.max(2, (int) Math.round(decodedUnit * 0.20));
+            ThumbTipFollower follower = new ThumbTipFollower(
+                    new ThumbTipFollower.Config(searchRadius, minSeparation,
+                            ThumbTipFollower.DEFAULT_SMOOTHING));
+            boolean started = false;
+            for (VideoFrame frame : extractor) {
+                if (frame == null || frame.image() == null) continue;
+                BinaryMask mask = BinaryMask.from(frame.image(), binarizer);
+                if (!started) {
+                    // The clicks are in source pixels; the mask is a crop of a
+                    // scaled frame, so they have to be brought into its space.
+                    follower.start(mask.toLocal(scaleIn(tips[0], extractor)),
+                            mask.toLocal(scaleIn(tips[1], extractor)), frame.seconds());
+                    started = true;
+                }
+                FrameTips found = toSourceTips(follower.update(mask, frame.seconds()), extractor);
+                if (!found.p1().isMissing() && !found.p2().isMissing()) both++;
+                writer.write(found, GameState.NEUTRAL);
+                rowsWritten++;
+            }
+        }
+
+        List<String> rows = Files.readAllLines(csv);
+        Files.deleteIfExists(csv);
+        if (rows.isEmpty()) throw new IllegalStateException("no rows written");
+
+        Verdict verdict = judgeWithUnit(rows, unit);
+        return new Outcome(verdict.winner(), verdict.wonAt(),
+                rowsWritten == 0 ? 0 : (double) both / rowsWritten, unit, threshold, rows.size());
+    }
+
+    private static Coordinate scaleIn(Coordinate point, FrameExtractor extractor) {
+        if (!extractor.isScaled()) return point;
+        return new Coordinate((int) Math.round(point.x() * extractor.scaleX()),
+                (int) Math.round(point.y() * extractor.scaleY()));
+    }
+
+    private static FrameTips toSourceTips(FrameTips tips, FrameExtractor extractor) {
+        if (!extractor.isScaled()) return tips;
+        return new FrameTips(tips.seconds(),
+                toSourceTip(tips.p1(), extractor), toSourceTip(tips.p2(), extractor));
+    }
+
+    private static TipResult toSourceTip(TipResult tip, FrameExtractor extractor) {
+        if (tip.isMissing()) return tip;
+        return new TipResult(tip.player(),
+                new Coordinate((int) Math.round(tip.point().x() / extractor.scaleX()),
+                        (int) Math.round(tip.point().y() / extractor.scaleY())),
+                tip.source());
+    }
 }
