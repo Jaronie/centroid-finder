@@ -48,6 +48,7 @@ public final class HandSplitFollower {
     private double hand1X, hand1Y, hand2X, hand2Y;
     private boolean started;
     private WatershedSplitter.Split lastSplit;
+    private Coordinate lastTip1, lastTip2;
     private int[] lastLuma;
 
     public HandSplitFollower(Config config) {
@@ -93,11 +94,18 @@ public final class HandSplitFollower {
 
         WatershedSplitter.Split split = WatershedSplitter.split(frame, skin,
                 left, top, right - left, bottom - top, hand1, hand2, config.handRadius(),
-                null, 0, new int[2], new int[2], true, (int) Math.min(hand1Y, hand2Y));
+                null, 0, new int[2], new int[2], true,
+                // Edge seeds start a little above the hands: arms can come in
+                // higher than the hand click (p2_win from 5.8s, where P1's arm
+                // went unseeded and P2's region took P1's whole hand), but the
+                // artwork above the players is much higher than that.
+                (int) (Math.min(hand1Y, hand2Y) - pad * 1.5));
         lastSplit = split;
 
-        Coordinate tip1 = hand1 == null ? null : highest(split, WatershedSplitter.FIRST);
-        Coordinate tip2 = hand2 == null ? null : highest(split, WatershedSplitter.SECOND);
+        Coordinate tip1 = hand1 == null ? null : highestNear(split, WatershedSplitter.FIRST, lastTip1, pad);
+        Coordinate tip2 = hand2 == null ? null : highestNear(split, WatershedSplitter.SECOND, lastTip2, pad);
+        if (tip1 != null) lastTip1 = tip1;
+        if (tip2 != null) lastTip2 = tip2;
 
         // A pin is BOTH thumbs well down from their own raised height, with
         // one on top -- the pinner lays its thumb flat to press, so it comes
@@ -119,7 +127,9 @@ public final class HandSplitFollower {
         // p3_wins_p1 that flipped the lower tip every few frames, each flip
         // resetting the pinner's hold clock.
         boolean show1 = tip1 != null, show2 = tip2 != null;
-        if (show1 && show2 && lowered1 && lowered2) {
+        boolean onlyOneDown = lowered1 != lowered2 && show1 && show2
+                && (lowered1 ? tip1.y() > tip2.y() : tip2.y() > tip1.y());
+        if (show1 && show2 && ((lowered1 && lowered2) || (LOSER_ONLY && onlyOneDown))) {
             recentFirstOnTop.addLast(tip1.y() < tip2.y());
             while (recentFirstOnTop.size() > MAJORITY_FRAMES) recentFirstOnTop.removeFirst();
             long firstOnTop = recentFirstOnTop.stream().filter(b -> b).count();
@@ -147,6 +157,12 @@ public final class HandSplitFollower {
 
     /** Frames looked back over when deciding who is on top: about half a second. */
     private static final int MAJORITY_FRAMES = 15;
+    /**
+     * Also a pin when only the LOSER's thumb is down, provided the other tip
+     * is higher. A pinner pressing at an angle hardly lowers its own thumb
+     * (p1_wins_p3: P1 at ~200px above its hand against ~300 raised).
+     */
+    static boolean LOSER_ONLY = Boolean.parseBoolean(System.getProperty("thumbwar.loserOnly", "false"));
     /** Who is on top while both thumbs are down: 0 undecided, 1 P1, 2 P2. */
     private int onTop;
     private final java.util.ArrayDeque<Boolean> recentFirstOnTop = new java.util.ArrayDeque<>();
@@ -261,5 +277,29 @@ public final class HandSplitFollower {
             }
         }
         return null;
+    }
+
+    /**
+     * The highest point of the player's region within one padding of where
+     * their tip was last frame -- a thumb cannot jump further than that in a
+     * thirtieth of a second. Taking the highest point anywhere in the region
+     * let the tip leap onto whatever else got coloured as that player: on
+     * p1_wins_p3 the camera panned up to the orange artwork, which joined
+     * P1's region, and P1's "tip" sat on the picture frame. With no last tip
+     * yet, or nothing nearby, it falls back to the highest point anywhere.
+     */
+    private static Coordinate highestNear(WatershedSplitter.Split split, int label,
+                                          Coordinate last, int reach) {
+        if (last == null) return highest(split, label);
+        int w = split.width();
+        int[] labels = split.labels();
+        for (int i = 0; i < labels.length; i++) {
+            if (labels[i] != label) continue;
+            int x = split.x0() + i % w, y = split.y0() + i / w;
+            if (Math.abs(x - last.x()) <= reach && Math.abs(y - last.y()) <= reach) {
+                return new Coordinate(x, y);
+            }
+        }
+        return highest(split, label);
     }
 }
