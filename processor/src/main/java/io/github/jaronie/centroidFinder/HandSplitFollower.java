@@ -142,6 +142,13 @@ public final class HandSplitFollower {
         if (show1 && show2 && lowered1 && lowered2 && !p1Covered && !p2Covered) {
             if (tip1.y() > tip2.y()) p1Covered = true; else p2Covered = true;
         }
+        lastDiag = new Diag(
+                tip1 == null ? Double.NaN : hand1Y - tip1.y(), rise1.ready() ? rise1.value() : Double.NaN, lowered1,
+                tip1 == null ? -1 : countAbove(split, WatershedSplitter.SECOND, tip1, reach),
+                tip2 == null ? Double.NaN : hand2Y - tip2.y(), rise2.ready() ? rise2.value() : Double.NaN, lowered2,
+                tip2 == null ? -1 : countAbove(split, WatershedSplitter.FIRST, tip2, reach),
+                Math.max(10, reach * reach / 10), p1Covered, p2Covered);
+
         if (p1Covered || p2Covered) {
             boolean firstOnTopNow = p2Covered && !p1Covered ? true
                     : p1Covered && !p2Covered ? false
@@ -327,12 +334,33 @@ public final class HandSplitFollower {
      * enough of it in the area just above the tip, within reach either side.
      */
     private static boolean onTopOf(WatershedSplitter.Split split, int label, Coordinate tip, int reach) {
+        return countAbove(split, label, tip, reach) >= Math.max(10, reach * reach / 10);
+    }
+
+    private static int countAbove(WatershedSplitter.Split split, int label, Coordinate tip, int reach) {
         int count = 0;
         for (int y = tip.y() - reach; y < tip.y(); y++) {
             for (int x = tip.x() - reach; x <= tip.x() + reach; x++) {
                 if (split.labelAt(x, y) == label) count++;
             }
         }
-        return count >= Math.max(10, reach * reach / 10);
+        return count;
+    }
+
+    /**
+     * Every check behind this frame's pin decision, for diagnosing frames
+     * where a held pin drops out. rise = thumb tip height above its own
+     * hand; raised = that player's raised height; above = how many of the
+     * OTHER player's pixels sit just above this player's tip; needed = how
+     * many count as "on top".
+     */
+    public record Diag(double rise1, double raised1, boolean lowered1, int above1,
+                       double rise2, double raised2, boolean lowered2, int above2,
+                       int needed, boolean p1Covered, boolean p2Covered) {}
+
+    private Diag lastDiag;
+
+    public Diag lastDiag() {
+        return lastDiag;
     }
 }
