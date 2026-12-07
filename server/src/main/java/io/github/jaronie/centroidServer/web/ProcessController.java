@@ -1,5 +1,6 @@
 package io.github.jaronie.centroidServer.web;
 
+import java.util.Map;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.regex.Pattern;
 
@@ -55,12 +56,17 @@ public class ProcessController {
      * could be a 400 is checked BEFORE a job id is minted or the executor is
      * touched, because once 202 goes out we have promised to do the work and
      * 400 is no longer available to us.
+     *
+     * <p>Sending {@code p1Seed} and {@code p2Seed} (a click on each player's
+     * hand, {@code X,Y} in video pixels) makes it a thumb-war run; see
+     * {@link ThumbWarQuery} for those parameters.
      */
     @PostMapping("/process/{filename}")
     public ResponseEntity<JobIdResponse> startJob(
             @PathVariable String filename,
             @RequestParam(required = false) String targetColor,
-            @RequestParam(required = false) String threshold) {
+            @RequestParam(required = false) String threshold,
+            @RequestParam Map<String, String> query) {
 
         if (isBlank(targetColor) || isBlank(threshold)) {
             throw ApiException.badRequest("Missing targetColor or threshold query parameter.");
@@ -79,6 +85,8 @@ public class ProcessController {
             throw ApiException.badRequest("threshold must be zero or greater.");
         }
 
+        JobRunner.ThumbWarParams thumbWar = ThumbWarQuery.parse(query);
+
         if (!library.isKnownVideo(filename)) {
             throw ApiException.badRequest("Unknown video: " + filename);
         }
@@ -87,7 +95,11 @@ public class ProcessController {
         Job job = jobs.create();
 
         try {
-            runner.run(job.id(), filename, targetColor, parsedThreshold);
+            if (thumbWar == null) {
+                runner.run(job.id(), filename, targetColor, parsedThreshold);
+            } else {
+                runner.run(job.id(), filename, targetColor, parsedThreshold, thumbWar);
+            }
         } catch (RejectedExecutionException e) {
             // The pool is saturated. Spring's TaskRejectedException extends
             // RejectedExecutionException, so catching the parent covers both.

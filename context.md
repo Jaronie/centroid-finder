@@ -26,7 +26,7 @@ The older geodesic design (`MultiTargetPipeline`, `AnchorLocator`,
 **deleted** in the cleanup. Sections 5 and 8 still mention them as history.
 
 `guide.md` 2.8 explains the hand-split path in plain language and wave 4 has
-the scoreboard and everything that was tried. The UI path is still missing.
+the scoreboard and everything that was tried. The server takes the hand clicks on `POST /process`; the frontend click screen is still missing.
 
 Two people work on this. **Seadrah owns `processor/`** (plus `JobRunner`, which
 builds the CLI command). **Jaron owns the server endpoints, the UI, and
@@ -215,13 +215,16 @@ GET  /api/videos                      list of videos in app.videos-dir
 GET  /thumbnail/{filename}            first frame as JPEG, cached, via ffmpeg
 GET  /sample/{filename}?x=X&y=Y       the RRGGBB at that pixel of the first frame
 POST /process/{filename}?targetColor=RRGGBB&threshold=N   -> 202 + jobId
+     [&p1Seed=X,Y&p2Seed=X,Y&pinHold=..&start=..&end=..&...]  -> thumb-war run
 GET  /process/{jobId}/status          job status; 404 for an unknown id
 GET  /videos/**, /results/**          static
 ```
 
-Still to be built, both Jaron's (`guide.md` wave 3): `GET /preview/{filename}`,
-which shells out to the jar's `--preview-frame` mode, and the thumb-war
-parameters on `POST /process`.
+Both seeds (hand clicks, source pixels) make `POST /process` a thumb-war run;
+`web/ThumbWarQuery` parses and checks them and the guide 3.3 options before a
+job is created, then `JobRunner` adds the `--seed` flags. No seeds = the old
+single-target run. Still to be built: `GET /preview/{filename}`, which shells
+out to the jar's `--preview-frame` mode.
 
 Config is `AppProperties` (`@ConfigurationProperties(prefix="app")`):
 `videos-dir`, `jar-path`, `results-dir`, `thumbnail-cache-dir`, `logs-dir`,
@@ -383,7 +386,7 @@ day; keep them.
 ## 6. Testing
 
 The processor suite is at **258 tests** (1 skipped; the footage scoreboard is
-excluded by default); the server has **79 unit** and **19 integration**. CI enforces a floor on both counts, so a change that
+excluded by default); the server has **82 unit** and **19 integration**. CI enforces a floor on both counts, so a change that
 drops the count fails even if nothing is red.
 
 Conventions:

@@ -39,7 +39,7 @@ in section 4.
 | 0 — contracts | done | footage recorded (11 clips) |
 | 1 — find the tips | done | referee done; seed picker and `/sample` outstanding |
 | 2 — track them | done | plots and verdict display outstanding |
-| 3 — wire it up | done | preview endpoint, `ProcessController`, UI outstanding |
+| 3 — wire it up | done | `ProcessController` takes the seeds; preview endpoint and UI outstanding |
 | 4 — tune | in progress: 6/8 on normal rounds | — |
 
 **What works now:** a new tracker, the hand-split approach (2.8), gets the right
@@ -57,7 +57,9 @@ geodesic tracker from 2.1–2.7 has been deleted from the code.
 2. **More footage, on a stand.** A fixed phone removes the zoom and pan that
    hurt both of those clips, and more win rounds make it clear whether a change
    really helps.
-3. **The UI path.** Nothing a person clicks reaches the processor yet.
+3. **The UI.** The server now accepts the two hand clicks
+   (`POST /process/{file}?...&p1Seed=X,Y&p2Seed=X,Y`, see 3.3) and runs a
+   thumb-war job. The frontend still needs a screen to click the hands.
 
 ---|---|---|
 | 0 — contracts | done | footage **not recorded** |
@@ -409,7 +411,10 @@ GET  /process/{jobId}/status           (exists)
 GET  /sample/{filename}?x=X&y=Y        (new — the RRGGBB at that pixel)
 ```
 
-New `POST /process` parameters — the two seeds are required, the rest optional:
+New `POST /process` parameters. Sending both seeds makes it a thumb-war run;
+sending neither keeps the old single-colour run. The seeds are clicks on each
+player's **hand**, `X,Y` in full-size video pixels, P1 on the left. Everything
+else is optional:
 
 ```
 p1Seed=X,Y   p2Seed=X,Y   crop=X,Y,W,H   scale=F   start=S   end=E
@@ -417,7 +422,9 @@ minSize=N    tipRadius=PX  pinLine=Y   pinHold=SEC   leadMargin=PX
 pinDistance=PX   colorCue=auto|off
 ```
 
-`targetColor` and `threshold` stay as they are — one shared skin color.
+`targetColor` and `threshold` stay required. The hand tracker ignores them, so
+any valid values work. Bad values are a 400 with a message (for example "p1Seed
+and p2Seed must be given together."). Parsing is in `ThumbWarQuery`.
 
 Keep `ProcessController`'s existing property that **every possible 400 is
 checked before a job id is minted**. Once 202 goes out we have promised to do
@@ -580,7 +587,7 @@ That is the hardest case we care about; if it holds, the approach is sound.
 - [ ] `GET /preview/{filename}?p1Seed=&p2Seed=&crop=&tipRadius=&minSize=` —
       invokes the jar's `--preview-frame` mode and returns the two tips as JSON.
       Tune `tipRadius` and `minSize` against a real frame with it
-- [ ] `ProcessController` — accept and validate the new parameters, keeping the
+- [x] `ProcessController` — accept and validate the new parameters, keeping the
       existing property that every possible 400 is checked *before* a job id is
       minted
 - [ ] Expose the seeds, crop and referee parameters in the UI
